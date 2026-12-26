@@ -1,0 +1,15 @@
+ticker: EQNR.OL
+name: Equinor ASA
+exchange: OSE
+currency: NOK
+sector: Energi
+country: Norge
+status: portfolio
+next_earnings_date: "2027-02-05"
+website: https://www.equinor.com
+ir_url: https://www.equinor.com/investors
+newsweb_issuer: EQNR
+tags:
+  - utbytte
+  - kontantstrøm
+  - syklisk

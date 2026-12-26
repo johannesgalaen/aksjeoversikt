@@ -1,0 +1,53 @@
+ticker: ""
+currency: NOK
+active_model: driver # driver | dcf | target_price
+horizon_years: 4
+current_price_override: null
+buy_below: null
+sell_above: null
+
+baseline:
+  revenue_per_share: null
+  eps: null
+  fcf_per_share: null
+  net_debt_per_share: 0
+  shares_millions: null
+
+probabilities:
+  bear: 25
+  base: 50
+  bull: 25
+
+driver_model:
+  metric: eps # eps | fcf_per_share | revenue_per_share
+  multiple_label: P/E
+  scenarios:
+    bear:
+      metric_cagr_pct: 0.0
+      buyback_pct: 0.0
+      dividend_yield_pct: 0.0
+      exit_multiple: 10.0
+    base:
+      metric_cagr_pct: 8.0
+      buyback_pct: 0.0
+      dividend_yield_pct: 0.0
+      exit_multiple: 15.0
+    bull:
+      metric_cagr_pct: 15.0
+      buyback_pct: 0.0
+      dividend_yield_pct: 0.0
+      exit_multiple: 20.0
+
+dcf_model:
+  fcf_per_share: null
+  growth_years_1_5_pct: 8.0
+  discount_rate_pct: 10.0
+  terminal_growth_pct: 2.0
+  net_debt_per_share: 0
+
+target_price_model:
+  dividend_yield_pct: 0.0
+  scenarios:
+    bear: null
+    base: null
+    bull: null

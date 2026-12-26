@@ -1,0 +1,15 @@
+ticker: KOG.OL
+name: Kongsberg Gruppen ASA
+exchange: OSE
+currency: NOK
+sector: Industri & Forsvar
+country: Norge
+status: portfolio
+next_earnings_date: "2027-02-11"
+website: https://www.kongsberg.com
+ir_url: https://www.kongsberg.com/investor-relations
+newsweb_issuer: KOG
+tags:
+  - forsvar
+  - maritimt
+  - vekst

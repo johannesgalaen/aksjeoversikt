@@ -1,0 +1,14 @@
+ticker: MSFT
+name: Microsoft Corp.
+exchange: NASDAQ
+currency: USD
+sector: Teknologi
+country: USA
+status: portfolio
+next_earnings_date: "2027-01-27"
+website: https://www.microsoft.com
+ir_url: https://www.microsoft.com/en-us/Investor
+tags:
+  - kvalitet
+  - sky
+  - ai

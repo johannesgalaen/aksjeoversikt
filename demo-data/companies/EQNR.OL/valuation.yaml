@@ -1,0 +1,54 @@
+# Verdsettelsesmodell for EQNR.OL (alle tall i NOK dersom ikke annet er oppgitt)
+ticker: EQNR.OL
+currency: NOK
+active_model: driver
+horizon_years: 4
+current_price_override: 274.80
+buy_below: 265.00
+sell_above: 350.00
+
+baseline:
+  revenue_per_share: 412.00
+  eps: 36.20
+  fcf_per_share: 42.50
+  net_debt_per_share: -14.00
+  shares_millions: 2720
+
+probabilities:
+  bear: 25
+  base: 50
+  bull: 25
+
+driver_model:
+  metric: fcf_per_share
+  multiple_label: P/FCF
+  scenarios:
+    bear:
+      metric_cagr_pct: -6.0
+      buyback_pct: 1.5
+      dividend_yield_pct: 5.5
+      exit_multiple: 6.0
+    base:
+      metric_cagr_pct: 1.5
+      buyback_pct: 3.0
+      dividend_yield_pct: 7.5
+      exit_multiple: 7.2
+    bull:
+      metric_cagr_pct: 6.5
+      buyback_pct: 4.0
+      dividend_yield_pct: 9.0
+      exit_multiple: 8.5
+
+dcf_model:
+  fcf_per_share: 42.50
+  growth_years_1_5_pct: 2.0
+  discount_rate_pct: 9.5
+  terminal_growth_pct: 1.0
+  net_debt_per_share: -14.00
+
+target_price_model:
+  dividend_yield_pct: 7.5
+  scenarios:
+    bear: 235.00
+    base: 335.00
+    bull: 420.00

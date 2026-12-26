@@ -15,6 +15,9 @@ build/
 __pycache__/
 .venv/
 
+# Lokale designreferanser (skal ikke publiseres i offentlig repo)
+.design-ref/
+
 # OS og logger
 .DS_Store
 Thumbs.db

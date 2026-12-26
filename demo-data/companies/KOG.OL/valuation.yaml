@@ -1,0 +1,54 @@
+# Verdsettelsesmodell for KOG.OL (alle tall i NOK)
+ticker: KOG.OL
+currency: NOK
+active_model: driver
+horizon_years: 4
+current_price_override: 362.50
+buy_below: 310.00
+sell_above: 430.00
+
+baseline:
+  revenue_per_share: 72.40
+  eps: 11.40
+  fcf_per_share: 9.80
+  net_debt_per_share: -11.20
+  shares_millions: 880
+
+probabilities:
+  bear: 25
+  base: 50
+  bull: 25
+
+driver_model:
+  metric: eps
+  multiple_label: P/E
+  scenarios:
+    bear:
+      metric_cagr_pct: 9.0
+      buyback_pct: 0.0
+      dividend_yield_pct: 1.5
+      exit_multiple: 20.0
+    base:
+      metric_cagr_pct: 16.5
+      buyback_pct: 0.0
+      dividend_yield_pct: 1.8
+      exit_multiple: 25.0
+    bull:
+      metric_cagr_pct: 22.0
+      buyback_pct: 0.0
+      dividend_yield_pct: 2.0
+      exit_multiple: 29.0
+
+dcf_model:
+  fcf_per_share: 9.80
+  growth_years_1_5_pct: 17.5
+  discount_rate_pct: 9.5
+  terminal_growth_pct: 2.5
+  net_debt_per_share: -11.20
+
+target_price_model:
+  dividend_yield_pct: 1.8
+  scenarios:
+    bear: 320.00
+    base: 525.00
+    bull: 730.00

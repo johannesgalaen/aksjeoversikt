@@ -1,0 +1,27 @@
+# Startmal for kontoer – kopier til data/accounts.yaml og tilpass
+accounts:
+  - id: nordnet-ask
+    name: Nordnet ASK
+    provider: Nordnet
+    type: ASK
+    category: investment # investment | savings
+    currency: NOK
+    cash: 0
+
+  - id: nordnet-af
+    name: Nordnet AF
+    provider: Nordnet
+    type: AF
+    category: investment
+    currency: NOK
+    cash: 0
+
+  # Valgfritt: sparekontoer som vises i total formue, men holdes utenfor aksjevekter
+  # - id: bsu
+  #   name: BSU
+  #   provider: Min Bank
+  #   type: BSU
+  #   category: savings
+  #   currency: NOK
+  #   cash: 0
+  #   interest_rate_pct: 6.00

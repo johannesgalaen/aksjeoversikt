@@ -1,0 +1,12 @@
+ticker: ""
+name: ""
+exchange: ""
+currency: NOK
+sector: ""
+country: ""
+status: watchlist # portfolio | watchlist
+next_earnings_date: ""
+website: ""
+ir_url: ""
+newsweb_issuer: "" # Valgfritt, for norske selskaper på Oslo Børs
+tags: []

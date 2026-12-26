@@ -1,0 +1,54 @@
+# Verdsettelsesmodell for MSFT (alle tall i USD)
+ticker: MSFT
+currency: USD
+active_model: driver
+horizon_years: 5
+current_price_override: 452.30
+buy_below: 430.00
+sell_above: 540.00
+
+baseline:
+  revenue_per_share: 39.80
+  eps: 14.10
+  fcf_per_share: 11.40
+  net_debt_per_share: -2.60
+  shares_millions: 7430
+
+probabilities:
+  bear: 20
+  base: 55
+  bull: 25
+
+driver_model:
+  metric: eps
+  multiple_label: P/E
+  scenarios:
+    bear:
+      metric_cagr_pct: 8.5
+      buyback_pct: 0.8
+      dividend_yield_pct: 0.8
+      exit_multiple: 24.0
+    base:
+      metric_cagr_pct: 14.0
+      buyback_pct: 1.0
+      dividend_yield_pct: 0.8
+      exit_multiple: 28.5
+    bull:
+      metric_cagr_pct: 18.5
+      buyback_pct: 1.2
+      dividend_yield_pct: 0.8
+      exit_multiple: 32.0
+
+dcf_model:
+  fcf_per_share: 11.40
+  growth_years_1_5_pct: 15.5
+  discount_rate_pct: 9.0
+  terminal_growth_pct: 3.0
+  net_debt_per_share: -2.60
+
+target_price_model:
+  dividend_yield_pct: 0.8
+  scenarios:
+    bear: 510.00
+    base: 760.00
+    bull: 980.00

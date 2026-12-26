@@ -1,0 +1,4 @@
+date,account_id,ticker,type,shares,price,currency,fx_rate,fee,note
+# Tillatte verdier for type: opening_balance, buy, sell, dividend, deposit, withdrawal
+# Eksempel:
+# 2026-01-01,nordnet-ask,EQNR.OL,opening_balance,100,275.00,NOK,1.0000,0,Åpningsbalanse

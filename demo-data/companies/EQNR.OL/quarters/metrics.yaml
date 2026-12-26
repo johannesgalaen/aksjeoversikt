@@ -1,0 +1,56 @@
+ticker: EQNR.OL
+currency: NOK
+custom_kpis:
+  - key: production_kboepd
+    label: Produksjon (kboepd)
+  - key: realized_oil_usd
+    label: Realisert olje (USD/fat)
+quarters:
+  - period: 2025-Q4
+    date: "2026-02-05"
+    revenue: 281400
+    yoy_growth_pct: -3.2
+    operating_margin_pct: 29.4
+    eps: 9.10
+    fcf: 29400
+    reviewed: true
+    thesis_impact: Uendret
+    kpis:
+      production_kboepd: 2085
+      realized_oil_usd: 71.2
+  - period: 2026-Q1
+    date: "2026-04-29"
+    revenue: 268200
+    yoy_growth_pct: -1.8
+    operating_margin_pct: 27.1
+    eps: 8.45
+    fcf: 26100
+    reviewed: true
+    thesis_impact: Uendret
+    kpis:
+      production_kboepd: 2050
+      realized_oil_usd: 68.5
+  - period: 2026-Q2
+    date: "2026-07-24"
+    revenue: 276900
+    yoy_growth_pct: 2.4
+    operating_margin_pct: 28.6
+    eps: 8.95
+    fcf: 28800
+    reviewed: true
+    thesis_impact: Styrket
+    kpis:
+      production_kboepd: 2098
+      realized_oil_usd: 70.4
+  - period: 2026-Q3
+    date: "2026-10-28"
+    revenue: 289500
+    yoy_growth_pct: 4.1
+    operating_margin_pct: 30.2
+    eps: 9.70
+    fcf: 31500
+    reviewed: false
+    thesis_impact: Styrket
+    kpis:
+      production_kboepd: 2132
+      realized_oil_usd: 73.1

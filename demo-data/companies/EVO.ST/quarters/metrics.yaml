@@ -1,0 +1,56 @@
+ticker: EVO.ST
+currency: SEK
+custom_kpis:
+  - key: ebitda_margin_pct
+    label: EBITDA-margin (%)
+  - key: live_growth_pct
+    label: Live Casino-vekst (%)
+quarters:
+  - period: 2025-Q4
+    date: "2026-01-30"
+    revenue: 5980
+    yoy_growth_pct: 11.8
+    operating_margin_pct: 61.4
+    eps: 16.40
+    fcf: 3120
+    reviewed: true
+    thesis_impact: Uendret
+    kpis:
+      ebitda_margin_pct: 68.1
+      live_growth_pct: 12.6
+  - period: 2026-Q1
+    date: "2026-04-24"
+    revenue: 6090
+    yoy_growth_pct: 9.4
+    operating_margin_pct: 60.8
+    eps: 16.85
+    fcf: 3240
+    reviewed: true
+    thesis_impact: Uendret
+    kpis:
+      ebitda_margin_pct: 67.4
+      live_growth_pct: 10.2
+  - period: 2026-Q2
+    date: "2026-07-18"
+    revenue: 6210
+    yoy_growth_pct: 7.9
+    operating_margin_pct: 59.9
+    eps: 17.20
+    fcf: 3300
+    reviewed: true
+    thesis_impact: Svekket
+    kpis:
+      ebitda_margin_pct: 66.5
+      live_growth_pct: 8.6
+  - period: 2026-Q3
+    date: "2026-10-23"
+    revenue: 6340
+    yoy_growth_pct: 8.2
+    operating_margin_pct: 60.5
+    eps: 17.90
+    fcf: 3410
+    reviewed: true
+    thesis_impact: Uendret
+    kpis:
+      ebitda_margin_pct: 67.0
+      live_growth_pct: 9.0

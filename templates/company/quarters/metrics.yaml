@@ -1,0 +1,18 @@
+ticker: ""
+currency: NOK
+custom_kpis: []
+  # Eksempel:
+  # - key: order_backlog
+  #   label: Ordrereserve (mrd.)
+quarters: []
+  # Eksempel:
+  # - period: 2026-Q3
+  #   date: "2026-10-28"
+  #   revenue: 0
+  #   yoy_growth_pct: 0
+  #   operating_margin_pct: 0
+  #   eps: 0
+  #   fcf: 0
+  #   reviewed: false
+  #   thesis_impact: Uendret # Styrket | Uendret | Svekket
+  #   kpis: {}

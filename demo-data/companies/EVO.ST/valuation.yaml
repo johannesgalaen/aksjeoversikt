@@ -1,0 +1,54 @@
+# Verdsettelsesmodell for EVO.ST (alle tall i SEK)
+ticker: EVO.ST
+currency: SEK
+active_model: driver
+horizon_years: 4
+current_price_override: 998.00
+buy_below: 1020.00
+sell_above: 1550.00
+
+baseline:
+  revenue_per_share: 121.00
+  eps: 68.50
+  fcf_per_share: 64.20
+  net_debt_per_share: -42.00
+  shares_millions: 204
+
+probabilities:
+  bear: 30
+  base: 45
+  bull: 25
+
+driver_model:
+  metric: eps
+  multiple_label: P/E
+  scenarios:
+    bear:
+      metric_cagr_pct: 1.0
+      buyback_pct: 3.0
+      dividend_yield_pct: 3.5
+      exit_multiple: 11.0
+    base:
+      metric_cagr_pct: 9.0
+      buyback_pct: 3.5
+      dividend_yield_pct: 3.5
+      exit_multiple: 15.0
+    bull:
+      metric_cagr_pct: 14.5
+      buyback_pct: 4.0
+      dividend_yield_pct: 3.5
+      exit_multiple: 19.0
+
+dcf_model:
+  fcf_per_share: 64.20
+  growth_years_1_5_pct: 9.5
+  discount_rate_pct: 11.0
+  terminal_growth_pct: 2.0
+  net_debt_per_share: -42.00
+
+target_price_model:
+  dividend_yield_pct: 3.5
+  scenarios:
+    bear: 880.00
+    base: 1620.00
+    bull: 2550.00

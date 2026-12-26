@@ -1,0 +1,35 @@
+# Demo-kontoer (fiktive tall kun for visning og dokumentasjon)
+accounts:
+  - id: nordnet-ask
+    name: Nordnet ASK
+    provider: Nordnet
+    type: ASK
+    category: investment
+    currency: NOK
+    cash: 28500
+
+  - id: nordnet-af
+    name: Nordnet AF
+    provider: Nordnet
+    type: AF
+    category: investment
+    currency: NOK
+    cash: 14200
+
+  - id: bsu
+    name: BSU
+    provider: SpareBank 1
+    type: BSU
+    category: savings
+    currency: NOK
+    cash: 165000
+    interest_rate_pct: 6.45
+
+  - id: hoyrente
+    name: Høyrentekonto
+    provider: Bulder Bank
+    type: SAVINGS
+    category: savings
+    currency: NOK
+    cash: 92000
+    interest_rate_pct: 4.85
