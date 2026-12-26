@@ -1,0 +1,145 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* ==========================================================================
+   Aksjeoversikt Design Tokens — Fiscal.ai-inspired Matte Charcoal & Emerald
+   Zero blue tint. High-density tabular-nums financial terminal precision.
+   ========================================================================== */
+
+:root {
+  /* Light Theme */
+  --bg-canvas: #F4F5F7;
+  --bg-rail: #FFFFFF;
+  --bg-surface: #FFFFFF;
+  --bg-control: #ECEEF2;
+  --bg-control-active: #E1E5EC;
+  --bg-hover: #F0F2F5;
+  --border-hairline: #E0E3E9;
+  --border-divider: #EBEEF2;
+  --text-primary: #111318;
+  --text-secondary: #5A6270;
+  --text-muted: #7A8291;
+  --accent: #15995E;
+  --accent-hover: #128552;
+  --accent-soft: rgba(21, 153, 94, 0.12);
+  --accent-text: #15995E;
+  --negative: #D13B3B;
+  --negative-soft: rgba(209, 59, 59, 0.11);
+  --warning: #B7791F;
+  --warning-soft: rgba(183, 121, 31, 0.12);
+  --chart-grid: #EBEEF2;
+  --chart-crosshair: #9CA3AF;
+  --chart-area-top: rgba(21, 153, 94, 0.16);
+  --chart-area-bottom: rgba(21, 153, 94, 0.0);
+  color-scheme: light;
+}
+
+.dark {
+  /* Dark Theme (Default) — Neutral matte charcoal, ZERO blue tint */
+  --bg-canvas: #111215;
+  --bg-rail: #141519;
+  --bg-surface: #1B1D22;
+  --bg-control: #23262C;
+  --bg-control-active: #2E323A;
+  --bg-hover: #252830;
+  --border-hairline: #2A2D34;
+  --border-divider: #22252B;
+  --text-primary: #F3F4F6;
+  --text-secondary: #9CA3AF;
+  --text-muted: #6B7280;
+  --accent: #1EB974;
+  --accent-hover: #22C57E;
+  --accent-soft: rgba(30, 185, 116, 0.14);
+  --accent-text: #22C57E;
+  --negative: #E55353;
+  --negative-soft: rgba(229, 83, 83, 0.14);
+  --warning: #D99B26;
+  --warning-soft: rgba(217, 155, 38, 0.14);
+  --chart-grid: #22252B;
+  --chart-crosshair: #6B7280;
+  --chart-area-top: rgba(34, 197, 126, 0.16);
+  --chart-area-bottom: rgba(34, 197, 126, 0.0);
+  color-scheme: dark;
+}
+
+@theme inline {
+  --color-canvas: var(--bg-canvas);
+  --color-rail: var(--bg-rail);
+  --color-surface: var(--bg-surface);
+  --color-control: var(--bg-control);
+  --color-control-active: var(--bg-control-active);
+  --color-hover: var(--bg-hover);
+  --color-hairline: var(--border-hairline);
+  --color-divider: var(--border-divider);
+  --color-primary: var(--text-primary);
+  --color-secondary: var(--text-secondary);
+  --color-muted: var(--text-muted);
+  --color-accent: var(--accent);
+  --color-accent-hover: var(--accent-hover);
+  --color-accent-soft: var(--accent-soft);
+  --color-accent-text: var(--accent-text);
+  --color-negative: var(--negative);
+  --color-negative-soft: var(--negative-soft);
+  --color-warning: var(--warning);
+  --color-warning-soft: var(--warning-soft);
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+@layer base {
+  html,
+  body {
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+    font-family: var(--font-inter), ui-sans-serif, system-ui, -apple-system, sans-serif;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    height: 100%;
+  }
+
+  table,
+  th,
+  td {
+    font-variant-numeric: tabular-nums lining-nums;
+  }
+
+  * {
+    border-color: var(--border-hairline);
+  }
+
+  /* Subtle terminal scrollbars */
+  ::-webkit-scrollbar {
+    width: 7px;
+    height: 7px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: var(--border-hairline);
+    border-radius: 4px;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background: var(--text-muted);
+  }
+}
+
+.tabular-nums-lining {
+  font-variant-numeric: tabular-nums lining-nums;
+}
+
+.kbd-chip {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11px;
+  line-height: 1;
+  padding: 2px 5px;
+  border-radius: 4px;
+  border: 1px solid var(--border-hairline);
+  background-color: var(--bg-surface);
+  color: var(--text-secondary);
+}

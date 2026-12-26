@@ -49,3 +49,21 @@ Når brukeren kjører `/swarm`:
 2. **Port 2 – Ekte Chrome / E2E:** alle 7 sider + alle 5 faner i Selskapsrommet testet på `localhost:3000` med 0 konsoll-, hydration- og 404/500-feil + full ende-til-ende-test av alle nøkkelflyter (test-artefakter ryddes etterpå).
 3. **Port 3 – Visuell QA:** `1440×900`-skjermbilder (mørk + lys) sammenlignet side-om-side mot `.design-ref/fiscal-ai-reference.jpg` på de 6 aksene i `SPEC.md` Seksjon 5 — **ingen akse < 8/10 og snitt ≥ 9,0/10**.
 4. **Port 4 – Personvern & GitHub:** `git check-ignore -v data .env.local .cache .design-ref` bekreftet ignorert, 0 API-nøkler kreves for `demo-data/`, fungerende `npm run init-portfolio`, og oppdatert `README.md` med skarpe skjermbilder fra den ferdige appen.
+
+<!-- BEGIN:nextjs-agent-rules -->
+
+## This is NOT the Next.js you know
+
+This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` (resolved from this file's directory; in monorepos the `next` package may not be visible from the repo root) before writing any code. Heed deprecation notices.
+
+This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
+
+<!-- END:nextjs-agent-rules -->
+
+<!-- BEGIN:nextjs-agent-upgrade -->
+
+## Next.js upgrade reminders
+
+Upgrade reminders emitted by this project's installed Next.js CLI during `next dev` or `next build` are part of the `experimental.agentUpgrade` workflow. Follow these reminders' instructions while respecting user instructions declining upgrades.
+
+<!-- END:nextjs-agent-upgrade -->

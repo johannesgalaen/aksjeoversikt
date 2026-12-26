@@ -14,6 +14,8 @@ build/
 .vite/
 __pycache__/
 .venv/
+next-env.d.ts
+*.tsbuildinfo
 
 # Lokale designreferanser (skal ikke publiseres i offentlig repo)
 .design-ref/
