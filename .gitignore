@@ -1,0 +1,21 @@
+# Private porteføljedata og hemmeligheter
+data/
+.env
+.env.local
+.env.*.local
+
+# Lokal cache og bygg-artefakter
+.cache/
+cache/
+node_modules/
+dist/
+build/
+.next/
+.vite/
+__pycache__/
+.venv/
+
+# OS og logger
+.DS_Store
+Thumbs.db
+*.log
