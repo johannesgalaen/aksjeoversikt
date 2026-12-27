@@ -80,7 +80,7 @@ Hold datarepoet **privat**. `git pull` i app-repoet rører ikke `./data/`.
 
 ## Funksjoner
 
-- **Oversikt (`/`):** Total formue med av/på-bryter for BSU & høyrente, `Faktisk TWR` vs. `Backtest`, kurs/valuta-dekomponering og kakadiagram → kakediagram per enkeltposisjon.
+- **Oversikt (`/`):** Total formue med av/på-bryter for BSU & høyrente, `Faktisk TWR` vs. `Backtest`, kurs/valuta-dekomponering og kakediagram per enkeltposisjon.
 - **Utbytte (`/dividends`):** Netto/brutto med land-standard kildeskatt (`0 %` NO/UK, `15 %` US/SE/CA, `27 %` DK), rullerende 12-måneders graf, valgfri rentebonus, `YoC vs. Dagens yield`, utbyttesnøball med `DRIP`, automatisk deteksjon av frekvens (månedlig, kvartalsvis, halvårlig m/ ulike beløp, årlig, suspendert), deklarert kalender og skjulte estimerte projeksjoner.
 - **Selskapsrom (`/companies/[ticker]`):** 5 faner (`Oversikt`, `Tese`, `Valuation`, `Kvartaler`, `Nyheter`), TradingView-kursgraf med kjøp/salg-markører og manuell overstyring av utbytte i `dividends.yaml`.
 - **Tese:** Organisk Tiptap-editor over `thesis.md` med tabeller, bilder (`assets/`), 5 kjernespørsmål-sjekkliste, rå Markdown-visning og beslutningslogg.
