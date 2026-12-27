@@ -17,7 +17,6 @@ import {
 } from "@/components/ui";
 import {
   cagrToneClass,
-  getConvictionVariant,
   getModelShortLabel,
   getTriggerMeta,
   signedToneClass,
@@ -31,7 +30,7 @@ interface CompaniesApiResponse {
 }
 
 interface RankedValuationRow extends CompanyOverviewItem {
-  rank: number;
+  rank: number | null;
 }
 
 type ValuationFilter = "all" | "portfolio" | "watchlist" | "buy_zone";
@@ -67,29 +66,53 @@ export function ValuationUniversePage() {
     return () => controller.abort();
   }, [dataVersion]);
 
+  // Filter out index funds; rank evaluated stocks first (highest weighted CAGR first), unevaluated at bottom
   const rankedAll: RankedValuationRow[] = useMemo(() => {
-    const sorted = [...(companies ?? [])].sort(
-      (a, b) => (b.valuation.weightedCagrPct ?? -999) - (a.valuation.weightedCagrPct ?? -999)
+    const equitiesOnly = (companies ?? []).filter(
+      (c) => (c.company.asset_type ?? "equity") !== "index_fund"
     );
-    return sorted.map((item, idx) => ({ ...item, rank: idx + 1 }));
+
+    const evaluated = equitiesOnly
+      .filter((c) => c.valuation.isEvaluated)
+      .sort(
+        (a, b) => (b.valuation.weightedCagrPct ?? -999) - (a.valuation.weightedCagrPct ?? -999)
+      )
+      .map((item, idx): RankedValuationRow => ({ ...item, rank: idx + 1 }));
+
+    const unevaluated = equitiesOnly
+      .filter((c) => !c.valuation.isEvaluated)
+      .sort((a, b) => a.company.ticker.localeCompare(b.company.ticker, "nb"))
+      .map((item): RankedValuationRow => ({ ...item, rank: null }));
+
+    return [...evaluated, ...unevaluated];
   }, [companies]);
 
   const counts = useMemo(() => {
     const portfolio = rankedAll.filter((c) => c.company.status === "portfolio").length;
     const watchlist = rankedAll.filter((c) => c.company.status === "watchlist").length;
-    const buyZone = rankedAll.filter((c) => c.valuation.triggerStatus === "buy_zone").length;
-    const sellZone = rankedAll.filter((c) => c.valuation.triggerStatus === "sell_zone").length;
-    return { all: rankedAll.length, portfolio, watchlist, buyZone, sellZone };
+    const buyZone = rankedAll.filter(
+      (c) => c.valuation.isEvaluated && c.valuation.triggerStatus === "buy_zone"
+    ).length;
+    const sellZone = rankedAll.filter(
+      (c) => c.valuation.isEvaluated && c.valuation.triggerStatus === "sell_zone"
+    ).length;
+    const evaluatedCount = rankedAll.filter((c) => c.valuation.isEvaluated).length;
+    return { all: rankedAll.length, portfolio, watchlist, buyZone, sellZone, evaluatedCount };
   }, [rankedAll]);
 
-  const topCandidate = rankedAll[0] ?? null;
+  const topCandidate = rankedAll.find((c) => c.valuation.isEvaluated) ?? null;
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return rankedAll.filter((item) => {
       if (filter === "portfolio" && item.company.status !== "portfolio") return false;
       if (filter === "watchlist" && item.company.status !== "watchlist") return false;
-      if (filter === "buy_zone" && item.valuation.triggerStatus !== "buy_zone") return false;
+      if (
+        filter === "buy_zone" &&
+        (!item.valuation.isEvaluated || item.valuation.triggerStatus !== "buy_zone")
+      ) {
+        return false;
+      }
       if (!q) return true;
       return (
         item.company.ticker.toLowerCase().includes(q) ||
@@ -108,7 +131,12 @@ export function ValuationUniversePage() {
         sortable: true,
         sortValue: (r) => r.rank,
         width: "56px",
-        render: (r) => <span className="text-muted font-medium">#{r.rank}</span>,
+        render: (r) =>
+          r.rank !== null ? (
+            <span className="text-muted font-medium">#{r.rank}</span>
+          ) : (
+            <span className="text-muted">–</span>
+          ),
       },
       {
         key: "ticker",
@@ -139,80 +167,88 @@ export function ValuationUniversePage() {
         key: "activeModel",
         header: "Aktiv modell",
         sortable: true,
-        sortValue: (r) => r.valuation.activeModel,
-        render: (r) => (
-          <span className="text-secondary">{getModelShortLabel(r.valuation.activeModel)}</span>
-        ),
+        sortValue: (r) => (r.valuation.isEvaluated ? r.valuation.activeModel : null),
+        render: (r) =>
+          r.valuation.isEvaluated ? (
+            <span className="text-secondary">{getModelShortLabel(r.valuation.activeModel)}</span>
+          ) : (
+            <span className="text-muted">–</span>
+          ),
       },
       {
         key: "bear",
         header: "Bear",
         align: "right",
         sortable: true,
-        sortValue: (r) => r.valuation.bearCagrPct,
-        render: (r) => (
-          <span className={signedToneClass(r.valuation.bearCagrPct)}>
-            {r.valuation.bearCagrPct !== null
-              ? formatPercent(r.valuation.bearCagrPct, 1, true)
-              : "–"}
-          </span>
-        ),
+        sortValue: (r) => (r.valuation.isEvaluated ? r.valuation.bearCagrPct : null),
+        render: (r) =>
+          r.valuation.isEvaluated && r.valuation.bearCagrPct !== null ? (
+            <span className={signedToneClass(r.valuation.bearCagrPct)}>
+              {formatPercent(r.valuation.bearCagrPct, 1, true)}
+            </span>
+          ) : (
+            <span className="text-muted">–</span>
+          ),
       },
       {
         key: "base",
         header: "Base",
         align: "right",
         sortable: true,
-        sortValue: (r) => r.valuation.baseCagrPct,
-        render: (r) => (
-          <span className="text-primary">
-            {r.valuation.baseCagrPct !== null
-              ? formatPercent(r.valuation.baseCagrPct, 1, true)
-              : "–"}
-          </span>
-        ),
+        sortValue: (r) => (r.valuation.isEvaluated ? r.valuation.baseCagrPct : null),
+        render: (r) =>
+          r.valuation.isEvaluated && r.valuation.baseCagrPct !== null ? (
+            <span className="text-primary">
+              {formatPercent(r.valuation.baseCagrPct, 1, true)}
+            </span>
+          ) : (
+            <span className="text-muted">–</span>
+          ),
       },
       {
         key: "bull",
         header: "Bull",
         align: "right",
         sortable: true,
-        sortValue: (r) => r.valuation.bullCagrPct,
-        render: (r) => (
-          <span className="text-accent-text">
-            {r.valuation.bullCagrPct !== null
-              ? formatPercent(r.valuation.bullCagrPct, 1, true)
-              : "–"}
-          </span>
-        ),
+        sortValue: (r) => (r.valuation.isEvaluated ? r.valuation.bullCagrPct : null),
+        render: (r) =>
+          r.valuation.isEvaluated && r.valuation.bullCagrPct !== null ? (
+            <span className="text-accent-text">
+              {formatPercent(r.valuation.bullCagrPct, 1, true)}
+            </span>
+          ) : (
+            <span className="text-muted">–</span>
+          ),
       },
       {
         key: "weightedCagr",
         header: "Vektet CAGR",
         align: "right",
         sortable: true,
-        sortValue: (r) => r.valuation.weightedCagrPct,
-        render: (r) => (
-          <span className={`font-semibold ${cagrToneClass(r.valuation.weightedCagrPct)}`}>
-            {r.valuation.weightedCagrPct !== null
-              ? formatPercent(r.valuation.weightedCagrPct, 1, true)
-              : "–"}
-          </span>
-        ),
+        sortValue: (r) => (r.valuation.isEvaluated ? r.valuation.weightedCagrPct : null),
+        render: (r) =>
+          r.valuation.isEvaluated && r.valuation.weightedCagrPct !== null ? (
+            <span className={`font-semibold ${cagrToneClass(r.valuation.weightedCagrPct)}`}>
+              {formatPercent(r.valuation.weightedCagrPct, 1, true)}
+            </span>
+          ) : (
+            <span className="text-muted">–</span>
+          ),
       },
       {
         key: "marginOfSafety",
         header: "Sikkerhetsm.",
         align: "right",
         sortable: true,
-        sortValue: (r) => r.valuation.marginOfSafetyPct,
-        render: (r) => (
-          <span className={`font-medium ${signedToneClass(r.valuation.marginOfSafetyPct)}`}>
-            {r.valuation.marginOfSafetyPct !== null
-              ? formatPercent(r.valuation.marginOfSafetyPct, 1)
-              : "–"}
-          </span>
-        ),
+        sortValue: (r) => (r.valuation.isEvaluated ? r.valuation.marginOfSafetyPct : null),
+        render: (r) =>
+          r.valuation.isEvaluated && r.valuation.marginOfSafetyPct !== null ? (
+            <span className={`font-medium ${signedToneClass(r.valuation.marginOfSafetyPct)}`}>
+              {formatPercent(r.valuation.marginOfSafetyPct, 1)}
+            </span>
+          ) : (
+            <span className="text-muted">–</span>
+          ),
       },
       {
         key: "trigger",
@@ -220,45 +256,35 @@ export function ValuationUniversePage() {
         align: "center",
         sortable: true,
         sortValue: (r) =>
-          r.valuation.triggerStatus === "buy_zone"
-            ? 2
-            : r.valuation.triggerStatus === "sell_zone"
-              ? 1
-              : 0,
+          !r.valuation.isEvaluated
+            ? -1
+            : r.valuation.triggerStatus === "buy_zone"
+              ? 2
+              : r.valuation.triggerStatus === "sell_zone"
+                ? 1
+                : 0,
         render: (r) => {
+          if (!r.valuation.isEvaluated) {
+            return <Badge variant="neutral">Ikke vurdert</Badge>;
+          }
           const meta = getTriggerMeta(r.valuation.triggerStatus);
           return <Badge variant={meta.variant}>{meta.label}</Badge>;
         },
       },
       {
         key: "weight",
-        header: "Vekt / Mål",
+        header: "Vekt",
         align: "right",
         sortable: true,
         sortValue: (r) => r.holding?.weightPct ?? 0,
-        render: (r) => (
-          <span className="inline-flex items-baseline gap-1">
+        render: (r) =>
+          r.holding && r.holding.weightPct > 0 ? (
             <span className="text-primary font-medium">
-              {formatPercent(r.holding?.weightPct ?? 0, 1)}
+              {formatPercent(r.holding.weightPct, 1)}
             </span>
-            <span className="text-[11px] text-muted">
-              / {formatPercent(r.thesis.targetWeightPct, 0)}
-            </span>
-          </span>
-        ),
-      },
-      {
-        key: "conviction",
-        header: "Conviction",
-        align: "center",
-        sortable: true,
-        sortValue: (r) =>
-          r.thesis.conviction === "Høy" ? 3 : r.thesis.conviction === "Middels" ? 2 : 1,
-        render: (r) => (
-          <Badge variant={getConvictionVariant(r.thesis.conviction)}>
-            {r.thesis.conviction}
-          </Badge>
-        ),
+          ) : (
+            <span className="text-muted">–</span>
+          ),
       },
     ],
     []
@@ -279,9 +305,10 @@ export function ValuationUniversePage() {
       ) : (
         <section className="bg-surface border border-hairline rounded-[8px] grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-divider">
           <div className="px-4 py-3">
-            <div className="text-[11.5px] font-medium text-secondary">Selskaper i universet</div>
+            <div className="text-[11.5px] font-medium text-secondary">Aksjer i universet</div>
             <div className="text-[19px] font-semibold text-primary tabular-nums-lining mt-1">
-              {counts.all}
+              {counts.evaluatedCount}{" "}
+              <span className="text-[13px] font-normal text-muted">/ {counts.all} vurdert</span>
             </div>
             <div className="text-[11.5px] text-muted mt-0.5">
               {counts.portfolio} portefølje · {counts.watchlist} watchlist
@@ -367,7 +394,7 @@ export function ValuationUniversePage() {
       ) : (
         <Card
           title="Rangert mulighetsunivers"
-          subtitle="Sortert på sannsynlighetsvektet forventet avkastning (CAGR) per enkelt selskap · Klikk rad for å justere modell og slidere"
+          subtitle="Sortert på sannsynlighetsvektet forventet avkastning (CAGR) per enkeltaksje · Indeksfond er filtrert ut"
           noPadding
         >
           <DataTable

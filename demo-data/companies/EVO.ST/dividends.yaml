@@ -1,0 +1,31 @@
+# Utbytteoppsett og overstyringer for EVO.ST
+ticker: EVO.ST
+currency: SEK
+withholding_tax_pct: 15
+frequency: annual
+annual_ordinary_dps_override: 30.50
+next_ex_date_override: "2027-04-29"
+next_pay_date_override: "2027-05-07"
+next_dps_override: 30.50
+events_override:
+  - ex_date: "2023-05-02"
+    pay_date: "2023-05-09"
+    amount_per_share: 22.00
+    is_extraordinary: false
+  - ex_date: "2024-04-29"
+    pay_date: "2024-05-07"
+    amount_per_share: 26.50
+    is_extraordinary: false
+  - ex_date: "2025-04-29"
+    pay_date: "2025-05-07"
+    amount_per_share: 28.00
+    is_extraordinary: false
+  - ex_date: "2026-04-29"
+    pay_date: "2026-05-07"
+    amount_per_share: 30.50
+    is_extraordinary: false
+    note: Årsutbytte økt (+8,9 %)
+  - ex_date: "2027-04-29"
+    pay_date: "2027-05-07"
+    amount_per_share: 30.50
+    is_extraordinary: false

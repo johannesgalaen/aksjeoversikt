@@ -3,6 +3,7 @@ ticker: EQNR.OL
 currency: NOK
 active_model: driver
 horizon_years: 4
+is_evaluated: true
 current_price_override: 274.80
 buy_below: 265.00
 sell_above: 350.00

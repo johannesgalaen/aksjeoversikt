@@ -3,6 +3,7 @@ ticker: EVO.ST
 currency: SEK
 active_model: driver
 horizon_years: 4
+is_evaluated: true
 current_price_override: 998.00
 buy_below: 1020.00
 sell_above: 1550.00

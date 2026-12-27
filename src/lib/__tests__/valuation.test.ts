@@ -201,10 +201,61 @@ describe('valuation models', () => {
       const cfg = await readValuation(ticker, demoDir);
       expect(cfg).not.toBeNull();
       const comp = computeCompanyValuation(cfg!);
+      expect(comp.isEvaluated).toBe(true);
       expect(comp.weightedCagrPct).not.toBeNull();
       expect(comp.marginOfSafetyPct).not.toBeNull();
       expect(comp.driverSensitivity.cells).toHaveLength(5);
       expect(comp.dcfSensitivity.cells).toHaveLength(5);
     }
+  });
+
+  it('suppresses fake CAGR, MoS, intrinsic value, and buy/sell triggers for unevaluated companies (#10)', () => {
+    const unevaluatedCfg: ValuationConfig = {
+      ...sampleConfig,
+      is_evaluated: false,
+      buy_below: 400, // Even if a price is below buy_below, unevaluated must NOT fire buy_zone
+    };
+
+    const compFalse = computeCompanyValuation(unevaluatedCfg, 362.5);
+    expect(compFalse.isEvaluated).toBe(false);
+    expect(compFalse.weightedCagrPct).toBeNull();
+    expect(compFalse.bearCagrPct).toBeNull();
+    expect(compFalse.baseCagrPct).toBeNull();
+    expect(compFalse.bullCagrPct).toBeNull();
+    expect(compFalse.marginOfSafetyPct).toBeNull();
+    expect(compFalse.intrinsicValue).toBeNull();
+    expect(compFalse.buyBelow).toBeNull();
+    expect(compFalse.sellAbove).toBeNull();
+    expect(compFalse.distanceToBuyPct).toBeNull();
+    expect(compFalse.distanceToSellPct).toBeNull();
+    expect(compFalse.triggerStatus).toBe('in_range');
+
+    // Legacy file with undefined is_evaluated and NO history -> treated as unevaluated
+    const legacyNoHistory = computeCompanyValuation(
+      { ...sampleConfig, is_evaluated: undefined },
+      362.5,
+      { hasHistory: false }
+    );
+    expect(legacyNoHistory.isEvaluated).toBe(false);
+    expect(legacyNoHistory.weightedCagrPct).toBeNull();
+
+    // Legacy file with undefined is_evaluated AND valuation-history entries -> treated as evaluated
+    const legacyWithHistory = computeCompanyValuation(
+      { ...sampleConfig, is_evaluated: undefined },
+      362.5,
+      { hasHistory: true }
+    );
+    expect(legacyWithHistory.isEvaluated).toBe(true);
+    expect(legacyWithHistory.weightedCagrPct).not.toBeNull();
+
+    // Explicit is_evaluated: true -> evaluated even without history
+    const explicitEvaluated = computeCompanyValuation(
+      { ...sampleConfig, is_evaluated: true },
+      362.5,
+      { hasHistory: false }
+    );
+    expect(explicitEvaluated.isEvaluated).toBe(true);
+    expect(explicitEvaluated.weightedCagrPct).not.toBeNull();
+    expect(explicitEvaluated.marginOfSafetyPct).not.toBeNull();
   });
 });

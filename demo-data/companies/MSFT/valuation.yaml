@@ -3,6 +3,7 @@ ticker: MSFT
 currency: USD
 active_model: driver
 horizon_years: 5
+is_evaluated: true
 current_price_override: 452.30
 buy_below: 430.00
 sell_above: 540.00

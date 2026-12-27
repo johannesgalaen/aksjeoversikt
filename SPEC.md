@@ -2,7 +2,7 @@
 
 - **Status:** Spesifikasjon & streng DoD (≥ 9/10) ferdigstilt – klar for Goal + Swarm
 - **Dato:** 2026-12-26
-- **Plassering:** `/Users/johannesgalaen/Prosjekter/aksjeoversikt`
+- **Plassering:** Lokal prosjektmappe (`aksjeoversikt`)
 - **Offentlig app-repo:** `https://github.com/johannesgalaen/aksjeoversikt`
 - **Privat data-repo:** `https://github.com/johannesgalaen/aksjeoversikt-data` (lokalt i `.gitignore`-et `./data/`)
 
@@ -268,7 +268,7 @@ Alle porteføljedata følger samme skjema i `demo-data/`, `data/` og `templates/
 
 | Dato | Beslutning | Begrunnelse |
 | :--- | :--- | :--- |
-| 2026-12-26 | Mappeplassering: `/Users/johannesgalaen/Prosjekter/aksjeoversikt` | Kort sti uten mellomrom/æøå, utenfor skysynk (Google Drive / OneDrive), klar som workspace og repo. |
+| 2026-12-26 | Mappeplassering: lokal `aksjeoversikt`-mappe | Kort sti uten mellomrom/æøå, utenfor skysynk (Google Drive / OneDrive), klar som workspace og repo. |
 | 2026-12-26 | Arkitektur: Lokal web-app over filstruktur (Markdown + CSV/YAML) | Kombinerer raskt og pent grensesnitt med 100 % dataeierskap, lang levetid og sømløst AI-samarbeid. |
 | 2026-12-26 | Designretning: Sterk inspirasjon fra fiscal.ai (Mørk standard + Lys) | Moderne, presis finansterminal-estetikk med høy lesbarhet, `tabular-nums`, interaktive grafer og dempede animasjoner. |
 | 2026-12-26 | Todelt repo-strategi: offentlig app-repo med `demo-data/` + `templates/` og separat privat data-repo (`DATA_DIR` → `./data/` → `./demo-data/`) | Trygg fremvisning uten risiko for datalekkasje, enkel 30-sek onboarding og konfliktfri oppdatering via `git pull`. |
@@ -281,3 +281,84 @@ Alle porteføljedata følger samme skjema i `demo-data/`, `data/` og `templates/
 | 2026-12-26 | Stack: Next.js (TS) + Tailwind + gratis nøkkelfrie datakilder m/ lokal fil-cache | Én kommando (`npm run dev`), enkel filtilgang, ingen CORS eller API-nøkkel-friksjon i v1. |
 | 2026-12-26 | Prototype før produksjonskoding | Sikrer full visuell og funksjonell godkjenning av alle sider og filformat før Next.js-bygging starter. |
 | 2026-12-26 | Streng `fiscal.ai`-designspesifikasjon + anti-AI-slop + DoD (≥ 9/10) | Prototypen ble for «AI-generert» (blå slate-palett, bred meny, SVG-grafer). Låser matt kullgrå (`#111215`/`#1B1D22`), smaragdgrønn (`#1EB974`), `64px` ikon-rail, `Inter` `tabular-nums`, TradingView `lightweight-charts`, lokal `.design-ref/fiscal-ai-reference.jpg` og 4 strenge kvalitetsporter for Goal + Swarm. |
+| 2026-12-26 | v1.1-utvidelser vedtatt (Punkt #1–#6 inkl. Utbytte Grill-me) | Live autocomplete (`CSU` → `CSU.TO`) + `CAD`/`CHF`/`AUD`/`JPY`, BSU/høyrente TWR m/ strenge føringsregler, komplett Utbytte-modul (`/dividends` + 5–10 års snøball + kildeskatt Netto/Brutto + 1-klikks kalender), organisk Tiptap blokk-editor m/ `⌘V`-bilder + live reload + opt-in AI-skuff, lokal kvartalsrapport PDF-katalog + `/schedule`-agent, og `valuation-history.yaml` antakelseslogg. |
+
+---
+
+## 10. Versjon 1.1 – Planlagte utvidelser *(besluttet 2026-12-26)*
+
+Alle v1.1-utvidelsene følger samme `fiscal.ai`-designsystem (`SPEC.md` Seksjon 4), 4-ports DoD (≥ 9,0/10) og personvern-/dataeierskapsprinsipper (100 % nøkkelfritt med `demo-data/`).
+
+1. **Smart live-autocomplete ved «+ Legg til selskap»:**
+   - Lettvekts `GET /api/companies/search?q=...` (Yahoo Finance Search, cachet i `.cache/`, nøkkelfritt) med smart hovedbørs-rangering (`OSE`/`.OL`, `STO`/`.ST`, `CPH`/`.CO`, `TSX`/`.TO`, `NASDAQ`, `NYSE`, `XETRA` foran OTC/PNK) og `alreadyExists`-indikator.
+   - Live typeahead-dropdown (200 ms debounce) i `AddCompanyModal` som godtar både navn og ticker (`CSU` → `CSU.TO Constellation Software Inc.`), piltast-/Enter-navigering, 1-klikks autofyll, og utvidet valutastøtte (`CAD`, `CHF`, `AUD`, `JPY`) i modal og Norges Bank FX.
+2. **Løpende avkastning inkl. BSU & høyrente (TWR + strenge føringsregler):**
+   - `Inkl. BSU & høyrente`-bryteren på `/` styrer Total formue, Total avkastning (kr & %), Daglig endring og Porteføljegrafen (sammenlignbar mot ren aksjeportefølje og `OSEBX`/`S&P 500`), mens aksjevekter og målvekt forblir rene aksjevekter.
+   - Tidsvektet avkastning (TWR) slik at innskudd/uttak aldri teller som avkastning; automatisk daglig påløpt rente fra `rate_history` (`0–20 %`, obligatorisk unik `effective_date`); `interest`-avstemming uten dobbelttelling.
+   - Strenge Zod- og UI-regler: ingen vilkårlig overskriving av sparesaldo uten hendelse (`opening_balance`, `deposit`, `withdrawal`, `interest`), sperre mot negativ saldo, myk BSU-grenseadvarsel, dedikerte knapper på `/accounts` (`+ Innskudd / Uttak`, `Endre rente`, `Avstem rente`), og helsesjekk i `Oppfølging`.
+3. **Komplett Utbytte-modul (`/dividends`):**
+   - Egen hovedside **`Utbytte`** (`/dividends`) i `64px` ikon-rail (8 kompakte etiketter) + kompakt utbytte-seksjon i Selskapsrommet + utbyttefilter i `/calendar`.
+   - 3-soners Utbytte-cockpit: KPI-stripe (Projisert årsutbytte + snitt/mnd, Mottatt YTD, LTM, Totalt siden start, Yield on Cost vs. direkteavkastning), månedlig utbyttegraf (mottatt + forventet), fordeling per selskap/sektor, **5–10 års «Utbyttesnøball»-fremskrivning** (forventet vekst % + valgfri DRIP), og sorterbar utbytteaksje-tabell (YoC, yield, 3/5-års utbytte-CAGR, payout ratio EPS/FCF, neste ex-dato/utbetaling).
+   - Automatisk kildeskatt-standard per land (`0 %` NO, `15 %` US/SE/CA, `27 %` DK — overstyrbar i `dividends.yaml`/transaksjon) + `Netto / Brutto`-bryter (Netto NOK standard).
+   - Automatisk deteksjon av utbytteøkninger (`+%`), kutt (`-%`) og ekstraordinære utbytter (skilt fra ordinært i projisert årsutbytte) med varsler i `Oppfølging`.
+   - Utbyttekalender (Ex-dato + Utbetalingsdato + aksjer + beregnet beløp) med 1-klikks **`Bekreft mottatt`** (forhåndsutfyller `dividend`-transaksjon inkl. kildeskatt & FX → `transactions.csv`, duplikatsikret mot Nordnet CSV) og manuell overstyring per selskap.
+4. **Organisk Tiptap blokk-editor & AI-samarbeid over `thesis.md`:**
+   - Fast struktur for `Conviction`, `Målvekt %`, `Status`, `Kjernetese`, `Salgsregler (Kill criteria)` og `Beslutningslogg` (`+ Ny loggføring` + auto-logg fra handler).
+   - Fri, organisk Tiptap blokk-editor for resten av tesen (overskrifter, tekst, lister, redigerbare **tabeller**, callouts/sitat, `/` hurtigmeny, bilder) med **`⌘V`/dra-og-slipp** til privat `<data-root>/companies/<TICKER>/assets/` (trygg API-servering m/ path-safety) og diskret `Vis rå Markdown`-bryter.
+   - **Live reload fra disk** (mtime/hash-sjekk) så endringer Antigravity gjør vises umiddelbart.
+   - **Valgfri opt-in «Flett inn med AI»-skuff:** kun synlig når `GEMINI_API_KEY` er satt lokalt; viser alltid forhåndsvisning/diff som brukeren må godkjenne før `thesis.md` oppdateres.
+5. **Kvartalsrapporter – lokal PDF-katalog («Se PDF») & rapportdag-agent:**
+   - `<data-root>/companies/<TICKER>/quarters/files/` katalogisert i `metrics.yaml` (`documents[]`: `report`, `presentation`, `transcript`, `webcast`).
+   - Trygg API-rute (`GET`/`POST`, path-safety, `Content-Disposition: inline`), 1-klikks **`Se PDF` / `Presentasjon` / `Transcript`** som virker offline, og **`Last opp / dra-og-slipp PDF`** per kvartal.
+   - Dokumentert Antigravity-automasjon (`/schedule`-guide i `docs/EARNINGS_AUTOMATION.md`) som sjekker `next_earnings_date`, henter offentlige PDF-er (NewsWeb, SEC EDGAR, `ir_url`, frie transcripts/webcast) og lager førsteutkast merket `reviewed: false`.
+   - `*.pdf` legges i `data/.gitignore` (beholder `source_url` i `metrics.yaml`) i `init-portfolio.ts`.
+6. **Valuation-historikk & Antakelseslogg (`valuation-history.yaml`):**
+   - Lagring av modell åpner lite kommentarfelt (+ valgfritt kryss for å logge sammendrag i `thesis.md`).
+   - Lagrer kronologiske snapshots i `valuation-history.yaml` (`date`, `comment`, `price_at_save`, alle input-felt og beregnede utfall).
+   - Viser **«Sist vurdert»-stripe**, **live endrings-diff** mot forrige snapshot mens sliderne justeres, og **Antakelseshistorikk-tabell** med sammenlign-/gjenopprett-handling.
+
+---
+
+## 11. Versjon 1.2 – Kvalitetsfikser, Indeksfond & Løpende FX-motor *(ferdig i v1.2)*
+
+Basert på ekte brukertesting av v1.1 mot Nordnet Beholdning-eksport (detaljert i lokal `.design-ref/FEEDBACK.md`, punkt `#7`–`#16`):
+
+1. **Nordnet ISIN/Market-oppslag (`STO`-bug) & redigerbar forhåndsvisning:** Eksakt/ordgrense-matching slik at `"New York Stock Exchange"` aldri mappes til `.ST`, prioritering av US/USD-hovedbørs, redigerbar ticker før import, og auto-deteksjon av `ETF`/`MUTUALFUND`.
+2. **Eksakt kjøps-FX fra `Avkast. NOK` & løpende NOK-valutamotor:** Ved Beholdning-import beregnes `FX_kjøp = (Verdi NOK − Avkast. NOK) / (Antall × GAV)`. Daglig FX-endring (`Norges Bank` / Yahoo FX) tas inn i daglig endring NOK, urealisert gevinst dekomponeres i lokal kurs vs. valutaeffekt, NOK YoC bruker eksakt NOK-kostbase, og historiske FX-serier caches for TWR.
+3. **Null falsk fallback-graf & konsistente `3Å` / `5Å` / `MAKS`-grafer:** Fjern stille syntetisk fallback når data mangler (vis ærlig feiltilstand m/ *Endre ticker*), bruk én felles daglig (`1d`) 5-årsserie så `1M`–`5Å` matcher 100 % på overlappende datoer, fiks `MAX` til ekte full historikk, og beskytt periodeskift med `AbortController`.
+4. **Ingen falske CAGR-tall eller triggere før lagret valuation:** `is_evaluated: false` (og `buy_below`/`sell_above: null`) på nye selskaper til brukeren lagrer en valuation med kommentar (`–` / `Ikke vurdert` frem til da).
+5. **Slette selskap & Endre ticker:** `DELETE /api/companies/[ticker]` (m/ valg for å slette transaksjoner) og `PATCH /api/companies/[ticker]` (flytter mappe, oppdaterer `transactions.csv`, henter ekte live-data).
+6. **`Utbyttefordeling`-graf ved mange aksjer:** Dynamisk høyde per rad, rene 1-linjes etiketter uten overlapping, fullt navn i tooltip og valgfri «Topp 10 + Øvrige».
+7. **Full sporing av Indeksfond / ETF (`asset_type: 'index_fund'`) + stort Donut-kakediagram:** Egen `index_fund`-støtte med live Yahoo/ISIN-kurs + FX (og valgfri manuell NAV-kurs), holdt utenfor tese-/valuation-varsler. Stort interaktivt Donut-diagram over total beholdning på `/` med 4 avkryssingsbokser: `Aksjer`, `Indeksfond`, `BSU`, `Høyrentekonto`.
+8. **Ærlig TWR fra startdato vs. Backtest + stille `thesis/meta`:** Dag-for-dag transaksjons-replay + historiske FX-kurser som standard (`Faktisk TWR (fra startdato)`), tydelig adskilt fra `Backtest (dagens beholdning)`. Bytt `thesis/meta`-polling til `window.focus` + `visibilitychange` + manuell knapp.
+9. **Fjern `Målvekt %` / `Vekt vs. Mål`:** Fjern visning og inntasting av målvekter fra UI-et og behold kun faktisk `Vekt %` (`target_weight_pct` forblir valgfritt/bakoverkompatibelt i Zod).
+10. **Automatisk utbytteregistrering på utbetalingsdato (`pay_date <= today`):** Utbytter der aksjene var eid på ex-dato føres automatisk som `Utbetalt` på `pay_date` i KPI-er, mottatt YTD/LTM og månedsgraf (ingen manuell bekreftelsesknapp nødvendig, ingen dobbelttelling mot `transactions.csv`).
+
+**Kvalitetsport (v1.2):** Alle punkter verifiseres med 5 harde porter — `typecheck`/`lint`/`vitest`/`build` 0 feil, demo-data Chrome E2E, full stresstest-E2E i isolert temp-mappe (`/tmp/aksjeoversikt-qa-v12`, inkl. DOM-kollisjonstest på 11+ utbytteaksjer og matematisk grafkonsistens), visuell QA `1440×900` mørk + lys, og personvernsjekk (`./data/` urørt).
+
+---
+
+## 12. Versjon 1.3 – Kontostyring, `GBp`/CSV-opprenskning, Slett transaksjoner & Enkeltposisjon-Donut *(ferdig i v1.3)*
+
+1. **Opprette/slette kontoer direkte i UI (`POST /api/accounts`, `PATCH`/`DELETE /api/accounts/[id]`):** `+ Legg til BSU / Høyrentekonto` og `+ Ny investeringskonto` på `/accounts` med automatisk `rate_history` og `opening_balance` (100 % avstemt fra første sekund).
+2. **`GBp`/`GBX` 100×-fiks, `BATS.L`/`BTI`-isolasjon & idempotent Nordnet-import:** Case-sensitiv sub-enhet-normalisering (`GBp`/`GBX` ÷ 100 → `GBP`, `ILA`, `ZAc`) på tvers av quotes/historikk/utbytte/lookup; streng ISIN+valuta før navneprefiks; erstatning (aldri dobling) av eksisterende `opening_balance`; `kurs` matcher aldri `valutakurs`; avkryssingsboks per rad, redigerbart antall og ticker, og sanity-sjekk mot Nordnets `Verdi NOK`.
+3. **Slette transaksjoner (`DELETE /api/transactions/[id]` & batch `DELETE /api/transactions`):** Slett enkeltvis eller flere samtidig på `/accounts`, med automatisk rekalkulering av sparekontosaldo.
+4. **Fjern `Conviction` fra UI:** Alle selskaper i universet antas å ha høy conviction (`conviction` beholdes valgfritt i Zod for bakoverkompatibilitet).
+5. **Enkeltposisjon-Donut på `Oversikt`:** `Porteføljefordeling`-kakediagrammet viser hver enkelt aksje og hvert enkelt indeksfond (samt BSU og Høyrentekonto) som sitt eget kakestykke under de 4 kategori-avkryssingsboksene.
+6. **Fungerende `Neste 12 mnd`-utbyttegraf & tydelig `YoC vs. Nå`:** Rullerende 12-måneders månedsgraf som standard (projisert fra selskapenes faktiske utbyttemåneder/frekvens) pluss `Kalenderår`-bryter, samt tydelig `YoC` vs. nåværende yield i prosentpoeng (`pp`).
+7. **Versjonsmerke `v1.3` & 6-stegs menneske-stresstest:** `IconRail` og `package.json` oppdateres til `v1.3`, og verifiseres fra tom portefølje, skitten CSV (`GBp` + `BATS.L`/`BTI` + re-import), transaksjonssletting, desember-utbytte rimelighetssjekk, enkeltposisjon-donut og full UI-gjennomgang i ekte Chrome.
+
+---
+
+## 13. Versjon 1.4 – Utbyttepresisjon, Automatiske renter, Ukentlig AI-brief & E-postautomasjon *(ferdig i v1.4)*
+
+1. **Riktig utbyttefrekvens, ujevne utbetalinger & deklarert kalender:** Median antall ordinære utbetalinger per fulle kalenderår (aldri rullerende 365 dager); sum av siste `cadence` ordinære utbetalinger (Bouvet `3,00 + 0,70`, Novo Nordisk `7,95 + 3,75`); sesong-riktige projeksjoner; YoY + rullerende årsutbytte for endringsvarsler; hovedkalender viser kun deklarerte/utbetalte (`isDeclared: true`) med utvidbar `Vis projeksjoner (N)`.
+2. **Automatisk rentebokføring & rentebonus på `/dividends`:** Høyrentekonto bokfører månedlig effektiv rente automatisk som `interest`-transaksjon; BSU bokfører årlig rente `1. januar` (idempotent, kun på ikke-demo data). Bonus-bryter `Inkl. renteinntekter (BSU & høyrente)` på `/dividends` legger renter inn som egen serie uten å påvirke aksje-YoC eller aksjefordeling.
+3. **Ukentlig høysignal AI-brief (`briefs/YYYY-Www.md`) + valgfri e-postautomasjon:** Streng anti-slop-filtrering, `POST /api/news/generate-brief`, `Generer ukens AI-brief`-knapp på `/news`, samt støtte for planlagt ukentlig utsendelse til brukerens e-post.
+4. **Hard Watchlist-invariant:** Aksjer med `shares > 0` vises aldri på Watchlist og oppgraderes automatisk til `portfolio`.
+5. **Smart `Alphabet A` → `GOOGL`-oppslag & live preview-oppdatering:** Avviser feiltreff som avviker > 50 % fra Nordnets `siste kurs`, stripper aksjeklassebokstaver (samtidig som nordiske `-B.`/`-A.` bevares: `NOVO-B.CO`), og oppdaterer `Avvik > 5 %` / `Fond`-merket live når ticker redigeres.
+6. **5 obligatoriske norske tese-spørsmål & `THESIS_BACKUP_DIR`-speiling:** Innebygd mal og live `X / 5`-sjekkliste med minimumskrav ved lagring (`Lagre utkast likevel` som sekundærvalg), pluss valgfri automatisk speiling av teser som `<TICKER>_<Navn>.md` til lokal synkronisert mappe (f.eks. Google Disk).
+
+---
+
+*(Lagt til i beslutningsloggen 2026-12-26: Indeksfond spores fullt ut — Alternativ B — med løpende FX-oppdatering mot NOK; ingen falske fallback-grafer eller default valuation-tall før brukeren selv har lagret en vurdering.)*

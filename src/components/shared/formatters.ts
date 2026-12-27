@@ -1,8 +1,9 @@
 import type { BadgeVariant } from "@/components/ui/Badge";
 import type { TimeRange } from "@/components/charts/chartUtils";
 import type {
-  ConvictionLevel,
+  DividendFrequency,
   HistoryRange,
+  QuarterDocumentType,
   ThesisImpact,
   TransactionType,
   TriggerStatus,
@@ -180,17 +181,6 @@ export function getTriggerMeta(status: TriggerStatus): {
   }
 }
 
-export function getConvictionVariant(conviction: ConvictionLevel): BadgeVariant {
-  switch (conviction) {
-    case "Høy":
-      return "positive";
-    case "Lav":
-      return "warning";
-    default:
-      return "neutral";
-  }
-}
-
 export function getThesisImpactVariant(impact: ThesisImpact): BadgeVariant {
   switch (impact) {
     case "Styrket":
@@ -238,6 +228,8 @@ export function getTransactionTypeLabel(type: TransactionType): string {
       return "Innskudd";
     case "withdrawal":
       return "Uttak";
+    case "interest":
+      return "Rente";
   }
 }
 
@@ -246,12 +238,41 @@ export function getTransactionTypeVariant(type: TransactionType): BadgeVariant {
     case "buy":
     case "dividend":
     case "deposit":
+    case "interest":
       return "positive";
     case "sell":
     case "withdrawal":
       return "negative";
     default:
       return "neutral";
+  }
+}
+
+export function getDividendFrequencyLabel(freq: DividendFrequency): string {
+  switch (freq) {
+    case "monthly":
+      return "Månedlig";
+    case "quarterly":
+      return "Kvartalsvis";
+    case "semi_annual":
+      return "Halvårlig";
+    case "annual":
+      return "Årlig";
+    case "irregular":
+      return "Uregelmessig";
+  }
+}
+
+export function getQuarterDocTypeLabel(type: QuarterDocumentType): string {
+  switch (type) {
+    case "report":
+      return "Rapport (PDF)";
+    case "presentation":
+      return "Presentasjon";
+    case "transcript":
+      return "Transcript";
+    case "webcast":
+      return "Webcast";
   }
 }
 

@@ -1,11 +1,26 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { handleApiError } from '@/lib/api-helpers';
 import { sanitizeTicker } from '@/lib/data-dir';
+import { computeDividendsPortfolio } from '@/lib/dividends';
 import { loadPortfolioUniverse } from '@/lib/loader';
-import { getCompanyNews, getPriceHistory } from '@/lib/market-data';
+import {
+  getCompanyNews,
+  getDividendMarketHistory,
+  getPriceHistory,
+  lookupCompany,
+} from '@/lib/market-data';
 import { extractChartTradeMarkers } from '@/lib/portfolio';
-import { historyRangeSchema } from '@/lib/schemas';
-import { listQuarterNotes, NotFoundError } from '@/lib/storage';
+import { historyRangeSchema, renameCompanyTickerSchema } from '@/lib/schemas';
+import {
+  deleteCompany,
+  listCompanyTickers,
+  listQuarterNotes,
+  NotFoundError,
+  readValuationHistory,
+  renameCompanyTicker,
+  writeCompany,
+} from '@/lib/storage';
+import { splitThesisMarkdown } from '@/lib/thesis-markdown';
 import { computeCompanyValuation } from '@/lib/valuation';
 import type { CompanyDetailResponse } from '@/lib/types';
 
@@ -37,6 +52,7 @@ export async function GET(
 
     const thesis = universe.theses[company.ticker];
     const valuation = universe.valuations[company.ticker];
+    const dividendsConfig = universe.dividendsConfigs[company.ticker] ?? null;
     const quartersConfig = universe.quarters[company.ticker] ?? {
       ticker: company.ticker,
       currency: company.currency,
@@ -60,17 +76,21 @@ export async function GET(
 
     const effectivePrice = quote?.price ?? valuation?.current_price_override ?? null;
 
-    const [history, quarterNotes, newsResult] = await Promise.all([
-      getPriceHistory(company.ticker, range, effectivePrice, company.currency),
-      listQuarterNotes(company.ticker, universe.dataDir.dir),
-      getCompanyNews([company], { ticker: company.ticker, limit: 15 }),
-    ]);
+    const [history, quarterNotes, newsResult, valuationHistory, divMarketHist] =
+      await Promise.all([
+        getPriceHistory(company.ticker, range, effectivePrice, company.currency),
+        listQuarterNotes(company.ticker, universe.dataDir.dir),
+        getCompanyNews([company], { ticker: company.ticker, limit: 15 }),
+        readValuationHistory(company.ticker, universe.dataDir.dir),
+        getDividendMarketHistory(company.ticker, company.currency),
+      ]);
 
     const effectiveValuation = valuation ?? {
       ticker: company.ticker,
       currency: company.currency,
       active_model: 'driver' as const,
       horizon_years: 4,
+      is_evaluated: false,
       current_price_override: effectivePrice,
       buy_below: null,
       sell_above: null,
@@ -104,9 +124,25 @@ export async function GET(
       },
     };
 
-    const valuationSummary = computeCompanyValuation(effectiveValuation, quote?.price ?? null);
+    const valuationSummary = computeCompanyValuation(effectiveValuation, quote?.price ?? null, {
+      hasHistory: valuationHistory.length > 0,
+    });
 
-    const effectiveThesis = thesis ?? {
+    const dividendPortfolio = computeDividendsPortfolio({
+      dataSource: universe.dataSource,
+      companies: [company],
+      holdings: holding ? [holding] : [],
+      transactions: companyTransactions,
+      valuations: { [company.ticker]: effectiveValuation },
+      quarters: { [company.ticker]: quartersConfig },
+      dividendsConfigs: { [company.ticker]: dividendsConfig },
+      marketHistories: { [company.ticker]: divMarketHist },
+      quotes: { [company.ticker]: quote },
+      fxRates: universe.fxRates,
+    });
+    const dividendSummary = dividendPortfolio.stocks[0] ?? null;
+
+    const fallbackThesis = {
       frontmatter: {
         ticker: company.ticker,
         status: company.status,
@@ -125,6 +161,10 @@ export async function GET(
         newsNotes: [],
       },
     };
+    const effectiveThesis = thesis ?? {
+      ...fallbackThesis,
+      structured: splitThesisMarkdown(fallbackThesis),
+    };
 
     const payload: CompanyDetailResponse = {
       dataSource: universe.dataSource,
@@ -138,6 +178,9 @@ export async function GET(
       thesis: effectiveThesis,
       valuation: effectiveValuation,
       valuationSummary,
+      valuationHistory,
+      dividendsConfig,
+      dividendSummary,
       quarters: {
         config: quartersConfig,
         notes: quarterNotes,
@@ -146,6 +189,93 @@ export async function GET(
     };
 
     return NextResponse.json(payload);
+  } catch (err) {
+    return handleApiError(err);
+  }
+}
+
+export async function DELETE(
+  request: NextRequest,
+  context: RouteContext
+): Promise<NextResponse> {
+  try {
+    const { ticker: rawTicker } = await context.params;
+    const ticker = sanitizeTicker(decodeURIComponent(rawTicker));
+    const deleteTxParam = request.nextUrl.searchParams.get('deleteTransactions');
+    const deleteTransactions = deleteTxParam === 'true' || deleteTxParam === '1';
+
+    const result = await deleteCompany(ticker, { deleteTransactions });
+    return NextResponse.json({
+      ok: true,
+      ...result,
+    });
+  } catch (err) {
+    return handleApiError(err);
+  }
+}
+
+export async function PATCH(
+  request: NextRequest,
+  context: RouteContext
+): Promise<NextResponse> {
+  try {
+    const { ticker: rawTicker } = await context.params;
+    const oldTicker = sanitizeTicker(decodeURIComponent(rawTicker));
+    const body: unknown = await request.json();
+    const { newTicker } = renameCompanyTickerSchema.parse(body);
+
+    const renamed = await renameCompanyTicker(oldTicker, newTicker);
+    let finalCompany = renamed.company;
+    let enrichedFromLookup = false;
+
+    // Best-effort metadata enrichment from Yahoo lookup when existing metadata is placeholder/incomplete
+    try {
+      const existingTickers = await listCompanyTickers();
+      const lookup = await lookupCompany(renamed.newTicker, existingTickers);
+      if (lookup.found && lookup.company) {
+        const c = lookup.company;
+        const hasPlaceholderName =
+          !finalCompany.name ||
+          finalCompany.name.toUpperCase() === oldTicker ||
+          finalCompany.name.toUpperCase() === renamed.newTicker;
+        const hasPlaceholderSector = !finalCompany.sector || finalCompany.sector === 'Annet';
+        const hasPlaceholderCountry = !finalCompany.country || finalCompany.country === 'Ukjent';
+        const hasMissingExchange = !finalCompany.exchange;
+
+        if (
+          hasPlaceholderName ||
+          hasPlaceholderSector ||
+          hasPlaceholderCountry ||
+          hasMissingExchange ||
+          c.asset_type === 'index_fund'
+        ) {
+          finalCompany = await writeCompany({
+            ...finalCompany,
+            name: hasPlaceholderName && c.name ? c.name : finalCompany.name,
+            exchange: hasMissingExchange && c.exchange ? c.exchange : finalCompany.exchange,
+            currency: c.currency || finalCompany.currency,
+            sector: hasPlaceholderSector && c.sector ? c.sector : finalCompany.sector,
+            country: hasPlaceholderCountry && c.country ? c.country : finalCompany.country,
+            asset_type: c.asset_type ?? finalCompany.asset_type ?? 'equity',
+            website: finalCompany.website || c.website,
+            ir_url: finalCompany.ir_url || c.ir_url,
+            next_earnings_date: finalCompany.next_earnings_date || c.next_earnings_date || null,
+          });
+          enrichedFromLookup = true;
+        }
+      }
+    } catch {
+      // Offline or lookup unavailable — renamed files remain valid
+    }
+
+    return NextResponse.json({
+      ok: true,
+      oldTicker: renamed.oldTicker,
+      newTicker: renamed.newTicker,
+      company: finalCompany,
+      updatedTransactionsCount: renamed.updatedTransactionsCount,
+      enrichedFromLookup,
+    });
   } catch (err) {
     return handleApiError(err);
   }

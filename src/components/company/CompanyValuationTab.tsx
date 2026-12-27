@@ -1,11 +1,12 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
-import { RotateCcw, Save } from "lucide-react";
+import { History, RotateCcw, Save } from "lucide-react";
 import {
   Badge,
   Button,
   Card,
+  Modal,
   TabPills,
   formatCurrency,
   formatNumber,
@@ -13,25 +14,33 @@ import {
 } from "@/components/ui";
 import {
   cagrToneClass,
+  formatShortDate,
   getModelLabel,
+  getModelShortLabel,
   getTriggerMeta,
   signedToneClass,
 } from "@/components/shared";
 import { useAppState } from "@/contexts/AppStateContext";
 import { useToast } from "@/contexts/ToastContext";
-import { computeCompanyValuation } from "@/lib/valuation";
+import { computeCompanyValuation, computeValuationDiff } from "@/lib/valuation";
 import type {
   CompanyDetailResponse,
   DriverMetricType,
   ScenarioKey,
   ValuationComputation,
   ValuationConfig,
+  ValuationHistoryEntry,
   ValuationModelType,
 } from "@/lib/types";
 
 export interface CompanyValuationTabProps {
   data: CompanyDetailResponse;
-  onValuationSaved: (valuation: ValuationConfig, summary: ValuationComputation) => void;
+  onValuationSaved: (
+    valuation: ValuationConfig,
+    summary: ValuationComputation,
+    valuationHistory?: ValuationHistoryEntry[],
+    thesisUpdated?: boolean
+  ) => void;
 }
 
 function SliderNumberInput({
@@ -119,17 +128,30 @@ export function CompanyValuationTab({
   const { bumpDataVersion } = useAppState();
   const toast = useToast();
 
-  const { company, quote } = data;
+  const { company, quote, valuationHistory } = data;
   const [draft, setDraft] = useState<ValuationConfig>(() => structuredClone(data.valuation));
   const [sensitivityView, setSensitivityView] = useState<"driver" | "dcf">(
     data.valuation.active_model === "dcf" ? "dcf" : "driver"
   );
   const [saving, setSaving] = useState(false);
 
+  // Save dialog state (comment + optional thesis decision log entry)
+  const [isSaveModalOpen, setIsSaveModalOpen] = useState(false);
+  const [saveComment, setSaveComment] = useState("");
+  const [logToThesis, setLogToThesis] = useState(false);
+
   const isDirty = useMemo(
     () => JSON.stringify(draft) !== JSON.stringify(data.valuation),
     [draft, data.valuation]
   );
+
+  // Live field-level diff against currently persisted valuation.yaml
+  const liveDiff = useMemo(
+    () => computeValuationDiff(draft, data.valuation),
+    [draft, data.valuation]
+  );
+
+  const latestHistoryEntry = valuationHistory[0] ?? null;
 
   // Live price takes priority unless user explicitly enters current_price_override
   // (matches computeCompanyValuation behavior: pass null livePrice if user modified override)
@@ -139,11 +161,20 @@ export function CompanyValuationTab({
       ? draft.current_price_override
       : quote.price;
 
+  const isSavedEvaluated = data.valuationSummary.isEvaluated;
+
+  // Compute live preview as user edits sliders; if never saved & untouched, keep honest null state
   const liveSummary = useMemo(
-    () => computeCompanyValuation(draft, effectiveLivePrice),
-    [draft, effectiveLivePrice]
+    () =>
+      computeCompanyValuation(
+        isSavedEvaluated || isDirty ? { ...draft, is_evaluated: true } : draft,
+        effectiveLivePrice,
+        { hasHistory: valuationHistory.length > 0 }
+      ),
+    [draft, effectiveLivePrice, isSavedEvaluated, isDirty, valuationHistory.length]
   );
 
+  const isDraftPreview = !isSavedEvaluated && isDirty;
   const triggerMeta = getTriggerMeta(liveSummary.triggerStatus);
 
   const handleModelChange = (nextModel: ValuationModelType) => {
@@ -156,7 +187,8 @@ export function CompanyValuationTab({
     setSensitivityView(data.valuation.active_model === "dcf" ? "dcf" : "driver");
   };
 
-  const handleSave = async () => {
+  const handleConfirmSave = async (e?: React.FormEvent) => {
+    e?.preventDefault();
     setSaving(true);
     try {
       const res = await fetch(
@@ -164,13 +196,19 @@ export function CompanyValuationTab({
         {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(draft),
+          body: JSON.stringify({
+            valuation: draft,
+            comment: saveComment.trim() || undefined,
+            logToThesis,
+          }),
         }
       );
 
       const body = (await res.json().catch(() => ({}))) as {
         valuation?: ValuationConfig;
         valuationSummary?: ValuationComputation;
+        valuationHistory?: ValuationHistoryEntry[];
+        thesisUpdated?: boolean;
         error?: string;
       };
 
@@ -180,10 +218,20 @@ export function CompanyValuationTab({
       }
 
       setDraft(structuredClone(body.valuation));
-      onValuationSaved(body.valuation, body.valuationSummary);
+      onValuationSaved(
+        body.valuation,
+        body.valuationSummary,
+        body.valuationHistory,
+        body.thesisUpdated
+      );
+      setIsSaveModalOpen(false);
+      setSaveComment("");
+      setLogToThesis(false);
       toast.success(
         "Verdsettelsesmodell lagret",
-        `${company.ticker}/valuation.yaml oppdatert (${getModelLabel(body.valuation.active_model)}).`
+        body.thesisUpdated
+          ? `${company.ticker}/valuation.yaml, historikk og thesis.md er oppdatert.`
+          : `${company.ticker}/valuation.yaml og antakelseshistorikk er oppdatert.`
       );
       bumpDataVersion();
     } catch {
@@ -191,6 +239,15 @@ export function CompanyValuationTab({
     } finally {
       setSaving(false);
     }
+  };
+
+  const handleRestoreSnapshot = (entry: ValuationHistoryEntry) => {
+    setDraft(structuredClone(entry.snapshot));
+    setSensitivityView(entry.snapshot.active_model === "dcf" ? "dcf" : "driver");
+    toast.info(
+      "Snapshot lastet inn i editoren",
+      `Forutsetninger fra ${formatShortDate(entry.date)} er lastet — historikken er urørt inntil du klikker «Lagre modell».`
+    );
   };
 
   const updateBaseline = (
@@ -242,6 +299,21 @@ export function CompanyValuationTab({
 
   return (
     <div className="space-y-4">
+      {/* Calm status banner when company has never been explicitly evaluated */}
+      {!isSavedEvaluated && (
+        <div
+          data-testid="valuation-unevaluated-banner"
+          className="px-4 py-2.5 rounded-[8px] bg-surface border border-hairline flex flex-wrap items-center justify-between gap-2 text-[12.5px]"
+        >
+          <span className="text-secondary">
+            <strong className="text-primary">Ikke vurdert ennå</strong> — juster antakelsene og lagre med kommentar for å aktivere CAGR og triggere.
+          </span>
+          <Badge variant={isDraftPreview ? "warning" : "neutral"}>
+            {isDraftPreview ? "Utkast (ikke lagret)" : "Ikke vurdert"}
+          </Badge>
+        </div>
+      )}
+
       {/* Top 6-cell KPI Strip (flat, zero card-in-card) */}
       <section className="bg-surface border border-hairline rounded-[8px] grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 divide-y md:divide-y-0 md:divide-x divide-divider tabular-nums-lining">
         <div className="px-4 py-3">
@@ -271,8 +343,13 @@ export function CompanyValuationTab({
         </div>
 
         <div className="px-4 py-3">
-          <div className="text-[11px] font-medium text-secondary">
-            Vektet CAGR ({company.ticker})
+          <div className="flex items-center justify-between gap-1">
+            <span className="text-[11px] font-medium text-secondary">
+              Vektet CAGR ({company.ticker})
+            </span>
+            {isDraftPreview && (
+              <span className="text-[10px] font-medium text-warning">Utkast</span>
+            )}
           </div>
           <div
             data-testid="valuation-weighted-cagr"
@@ -285,7 +362,9 @@ export function CompanyValuationTab({
               : "–"}
           </div>
           <div className="text-[11px] text-muted mt-0.5">
-            {getModelLabel(draft.active_model)} · {draft.horizon_years} år
+            {isSavedEvaluated || isDraftPreview
+              ? `${getModelLabel(draft.active_model)} · ${draft.horizon_years} år`
+              : "Ikke vurdert"}
           </div>
         </div>
 
@@ -324,9 +403,13 @@ export function CompanyValuationTab({
         <div className="px-4 py-3">
           <div className="text-[11px] font-medium text-secondary">Trigger-status</div>
           <div className="mt-1.5">
-            <Badge variant={triggerMeta.variant} dot>
-              {triggerMeta.label}
-            </Badge>
+            {isSavedEvaluated || isDraftPreview ? (
+              <Badge variant={triggerMeta.variant} dot>
+                {triggerMeta.label}
+              </Badge>
+            ) : (
+              <Badge variant="neutral">Ikke vurdert</Badge>
+            )}
           </div>
           <div className="text-[11px] text-muted mt-1">
             {draft.buy_below !== null
@@ -336,6 +419,81 @@ export function CompanyValuationTab({
           </div>
         </div>
       </section>
+
+      {/* Compact "Sist vurdert" strip */}
+      {latestHistoryEntry && (
+        <div
+          data-testid="valuation-last-assessed"
+          className="px-4 py-2 rounded-[8px] bg-surface border border-hairline flex flex-wrap items-center justify-between gap-2 text-[12px] tabular-nums-lining"
+        >
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 min-w-0">
+            <span className="inline-flex items-center gap-1.5 text-secondary font-medium shrink-0">
+              <History className="h-3.5 w-3.5 text-muted" />
+              <span>Sist vurdert {formatShortDate(latestHistoryEntry.date)}:</span>
+            </span>
+            <span className="text-primary">
+              Kurs{" "}
+              <strong>
+                {latestHistoryEntry.price_at_save !== null
+                  ? formatCurrency(latestHistoryEntry.price_at_save, company.currency, 2)
+                  : "–"}
+              </strong>
+            </span>
+            <span className="text-muted">·</span>
+            <span className="text-primary">
+              Vektet CAGR{" "}
+              <strong className={cagrToneClass(latestHistoryEntry.weighted_cagr_pct)}>
+                {latestHistoryEntry.weighted_cagr_pct !== null
+                  ? formatPercent(latestHistoryEntry.weighted_cagr_pct, 1, true)
+                  : "–"}
+              </strong>
+            </span>
+            {latestHistoryEntry.comment && (
+              <>
+                <span className="text-muted">·</span>
+                <span className="text-secondary truncate max-w-[460px]" title={latestHistoryEntry.comment}>
+                  «{latestHistoryEntry.comment}»
+                </span>
+              </>
+            )}
+          </div>
+          <span className="text-[11px] text-muted shrink-0">
+            {valuationHistory.length} lagrede vurdering{valuationHistory.length === 1 ? "" : "er"}
+          </span>
+        </div>
+      )}
+
+      {/* Live assumption diff strip while adjusting sliders/inputs */}
+      {liveDiff.length > 0 && (
+        <div
+          data-testid="valuation-live-diff"
+          className="px-4 py-2 rounded-[8px] bg-canvas border border-accent/35 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] tabular-nums-lining"
+        >
+          <span className="text-[11.5px] font-semibold text-accent-text shrink-0">
+            Endringer mot lagret modell ({liveDiff.length}):
+          </span>
+          {liveDiff.slice(0, 6).map((item) => {
+            const fmtVal = (v: string | number | null) => {
+              if (v === null) return "–";
+              if (typeof v === "number") {
+                return `${formatNumber(v, v % 1 === 0 ? 0 : 1)}${item.unit ? ` ${item.unit}` : ""}`;
+              }
+              return v;
+            };
+            return (
+              <span key={item.field} className="text-secondary">
+                {item.label}:{" "}
+                <span className="text-muted">{fmtVal(item.previous)}</span>{" "}
+                <span className="text-muted">→</span>{" "}
+                <strong className="text-primary">{fmtVal(item.current)}</strong>
+              </span>
+            );
+          })}
+          {liveDiff.length > 6 && (
+            <span className="text-muted">+{liveDiff.length - 6} flere</span>
+          )}
+        </div>
+      )}
 
       {/* Model selector + Save bar */}
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -366,7 +524,7 @@ export function CompanyValuationTab({
             data-testid="save-valuation-btn"
             loading={saving}
             leftIcon={<Save className="h-3.5 w-3.5" />}
-            onClick={handleSave}
+            onClick={() => setIsSaveModalOpen(true)}
           >
             Lagre modell
           </Button>
@@ -1152,6 +1310,215 @@ export function CompanyValuationTab({
           </Card>
         </div>
       </div>
+
+      {/* Antakelseshistorikk & Snapshots (valuation-history.yaml) */}
+      <Card
+        title="Antakelseshistorikk"
+        subtitle="Alle lagrede vurderinger i valuation-history.yaml — klikk «Gjenopprett» for å sammenligne eller laste inn i editoren"
+        action={<Badge variant="neutral">{valuationHistory.length}</Badge>}
+        noPadding
+      >
+        {valuationHistory.length === 0 ? (
+          <div className="px-4 py-6 text-center text-[12.5px] text-secondary">
+            Ingen historiske vurderinger lagret ennå. Klikk «Lagre modell» for å opprette første snapshot.
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full border-collapse text-[12.5px] tabular-nums-lining">
+              <thead>
+                <tr className="border-b border-hairline text-secondary text-[11.5px]">
+                  <th className="px-3 py-2 text-left font-medium">Dato</th>
+                  <th className="px-3 py-2 text-left font-medium">Modell</th>
+                  <th className="px-3 py-2 text-right font-medium">Kurs da</th>
+                  <th className="px-3 py-2 text-right font-medium">Kurs nå</th>
+                  <th className="px-3 py-2 text-right font-medium">Vektet CAGR</th>
+                  <th className="px-3 py-2 text-right font-medium">Sikkerhetsm.</th>
+                  <th className="px-3 py-2 text-left font-medium">Kommentar</th>
+                  <th className="px-3 py-2 text-right font-medium">Handling</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-divider">
+                {valuationHistory.map((entry) => {
+                  const priceNow = liveSummary.currentPrice;
+                  const priceChangePct =
+                    entry.price_at_save && priceNow && entry.price_at_save > 0
+                      ? ((priceNow - entry.price_at_save) / entry.price_at_save) * 100
+                      : null;
+                  return (
+                    <tr key={entry.id} className="hover:bg-hover/60 transition-colors">
+                      <td className="px-3 py-2.5 text-secondary whitespace-nowrap">
+                        {formatShortDate(entry.date)}
+                      </td>
+                      <td className="px-3 py-2.5 text-primary whitespace-nowrap">
+                        {getModelShortLabel(entry.active_model)}
+                      </td>
+                      <td className="px-3 py-2.5 text-right text-secondary whitespace-nowrap">
+                        {entry.price_at_save !== null
+                          ? formatCurrency(entry.price_at_save, company.currency, 2)
+                          : "–"}
+                      </td>
+                      <td className="px-3 py-2.5 text-right whitespace-nowrap">
+                        <span className="text-primary">
+                          {priceNow !== null
+                            ? formatCurrency(priceNow, company.currency, 2)
+                            : "–"}
+                        </span>
+                        {priceChangePct !== null && (
+                          <span className={`ml-1.5 text-[11px] ${signedToneClass(priceChangePct)}`}>
+                            ({formatPercent(priceChangePct, 1, true)})
+                          </span>
+                        )}
+                      </td>
+                      <td
+                        className={`px-3 py-2.5 text-right font-semibold whitespace-nowrap ${cagrToneClass(
+                          entry.weighted_cagr_pct
+                        )}`}
+                      >
+                        {entry.weighted_cagr_pct !== null
+                          ? formatPercent(entry.weighted_cagr_pct, 1, true)
+                          : "–"}
+                      </td>
+                      <td
+                        className={`px-3 py-2.5 text-right whitespace-nowrap ${signedToneClass(
+                          entry.margin_of_safety_pct
+                        )}`}
+                      >
+                        {entry.margin_of_safety_pct !== null
+                          ? formatPercent(entry.margin_of_safety_pct, 1)
+                          : "–"}
+                      </td>
+                      <td className="px-3 py-2.5">
+                        <span
+                          className="block truncate max-w-[300px] text-secondary"
+                          title={entry.comment || undefined}
+                        >
+                          {entry.comment || <span className="text-muted">–</span>}
+                        </span>
+                      </td>
+                      <td className="px-3 py-2.5 text-right whitespace-nowrap">
+                        <Button
+                          size="xs"
+                          variant="secondary"
+                          data-testid={`restore-snapshot-${entry.id}`}
+                          onClick={() => handleRestoreSnapshot(entry)}
+                        >
+                          Gjenopprett
+                        </Button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Card>
+
+      {/* Save Model Modal with Comment + Optional Thesis Log */}
+      <Modal
+        open={isSaveModalOpen}
+        onClose={() => setIsSaveModalOpen(false)}
+        title={`Lagre verdsettelsesmodell — ${company.ticker}`}
+        subtitle="Oppdaterer valuation.yaml og oppretter et nytt historisk snapshot i valuation-history.yaml"
+        size="md"
+      >
+        {isSaveModalOpen && (
+          <form onSubmit={handleConfirmSave} className="space-y-4">
+            <div className="rounded-[6px] bg-canvas border border-hairline px-3 py-2.5 grid grid-cols-3 gap-3 text-[12px] tabular-nums-lining">
+              <div>
+                <div className="text-secondary">Aktiv modell</div>
+                <div className="font-semibold text-primary mt-0.5">
+                  {getModelLabel(draft.active_model)}
+                </div>
+              </div>
+              <div>
+                <div className="text-secondary">Vektet CAGR</div>
+                <div className={`font-semibold mt-0.5 ${cagrToneClass(liveSummary.weightedCagrPct)}`}>
+                  {liveSummary.weightedCagrPct !== null
+                    ? formatPercent(liveSummary.weightedCagrPct, 1, true)
+                    : "–"}
+                </div>
+              </div>
+              <div>
+                <div className="text-secondary">Sikkerhetsmargin</div>
+                <div className={`font-semibold mt-0.5 ${signedToneClass(liveSummary.marginOfSafetyPct)}`}>
+                  {liveSummary.marginOfSafetyPct !== null
+                    ? formatPercent(liveSummary.marginOfSafetyPct, 1)
+                    : "–"}
+                </div>
+              </div>
+            </div>
+
+            {liveDiff.length > 0 && (
+              <div className="space-y-1">
+                <div className="text-[11.5px] font-medium text-secondary">
+                  Endrede forutsetninger ({liveDiff.length})
+                </div>
+                <ul className="max-h-[120px] overflow-y-auto rounded-[6px] bg-control/50 border border-hairline px-3 py-2 space-y-1 text-[11.5px] tabular-nums-lining">
+                  {liveDiff.map((item) => (
+                    <li key={item.field} className="flex justify-between gap-2">
+                      <span className="text-secondary">{item.label}</span>
+                      <span className="text-primary">
+                        {item.previous ?? "–"} → <strong>{item.current ?? "–"}</strong>
+                        {item.unit ? ` ${item.unit}` : ""}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            <div>
+              <label
+                htmlFor="val-save-comment"
+                className="block text-[11.5px] font-medium text-secondary mb-1"
+              >
+                Kommentar / begrunnelse
+              </label>
+              <input
+                id="val-save-comment"
+                data-testid="valuation-save-comment"
+                type="text"
+                value={saveComment}
+                onChange={(e) => setSaveComment(e.target.value)}
+                placeholder="f.eks. Justert opp vekstantakelse etter sterk Q3-rapport"
+                autoFocus
+                className="w-full h-9 px-2.5 rounded-[6px] bg-control border border-hairline text-[13px] text-primary placeholder:text-muted focus:outline-none focus:border-accent"
+              />
+            </div>
+
+            <label className="inline-flex items-center gap-2 text-[12.5px] text-secondary cursor-pointer select-none">
+              <input
+                type="checkbox"
+                data-testid="valuation-log-to-thesis"
+                checked={logToThesis}
+                onChange={(e) => setLogToThesis(e.target.checked)}
+                className="rounded accent-accent"
+              />
+              <span>Logg kort sammendrag i thesis.md (Beslutningslogg)</span>
+            </label>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-divider">
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={() => setIsSaveModalOpen(false)}
+              >
+                Avbryt
+              </Button>
+              <Button
+                type="submit"
+                variant="primary"
+                data-testid="confirm-save-valuation-btn"
+                loading={saving}
+                leftIcon={<Save className="h-3.5 w-3.5" />}
+              >
+                Lagre vurdering
+              </Button>
+            </div>
+          </form>
+        )}
+      </Modal>
     </div>
   );
 }

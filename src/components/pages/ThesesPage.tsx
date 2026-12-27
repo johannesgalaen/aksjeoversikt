@@ -19,7 +19,6 @@ import {
 import {
   InlineMarkdown,
   formatShortDate,
-  getConvictionVariant,
   getThesisImpactVariant,
   stripMarkdownSyntax,
 } from "@/components/shared";
@@ -82,6 +81,16 @@ export function ThesesPage() {
     return () => controller.abort();
   }, [dataVersion]);
 
+  const indexFundTickers = useMemo(() => {
+    const set = new Set<string>();
+    for (const c of companiesData ?? []) {
+      if (c.company.asset_type === "index_fund") {
+        set.add(c.company.ticker.toUpperCase());
+      }
+    }
+    return set;
+  }, [companiesData]);
+
   const enrichedTheses: EnrichedThesisRow[] = useMemo(() => {
     const impactByTicker = new Map<string, { impact: ThesisImpact; period: string }>();
     for (const c of companiesData ?? []) {
@@ -92,15 +101,17 @@ export function ThesesPage() {
         });
       }
     }
-    return (thesesData?.theses ?? []).map((t) => {
-      const latest = impactByTicker.get(t.ticker.toUpperCase());
-      return {
-        ...t,
-        latestImpact: latest?.impact ?? null,
-        latestQuarterPeriod: latest?.period ?? null,
-      };
-    });
-  }, [thesesData, companiesData]);
+    return (thesesData?.theses ?? [])
+      .filter((t) => !indexFundTickers.has(t.ticker.toUpperCase()))
+      .map((t) => {
+        const latest = impactByTicker.get(t.ticker.toUpperCase());
+        return {
+          ...t,
+          latestImpact: latest?.impact ?? null,
+          latestQuarterPeriod: latest?.period ?? null,
+        };
+      });
+  }, [thesesData, companiesData, indexFundTickers]);
 
   const counts = useMemo(() => {
     const portfolio = enrichedTheses.filter((t) => t.status === "portfolio").length;
@@ -117,7 +128,9 @@ export function ThesesPage() {
   }, [enrichedTheses, filter]);
 
   const filteredDecisionLog = useMemo(() => {
-    const log = thesesData?.decisionLog ?? [];
+    const log = (thesesData?.decisionLog ?? []).filter(
+      (entry) => !indexFundTickers.has(entry.ticker.toUpperCase())
+    );
     const q = logSearch.trim().toLowerCase();
     return log.filter((entry) => {
       if (logTickerFilter !== "all" && entry.ticker !== logTickerFilter) return false;
@@ -130,7 +143,7 @@ export function ThesesPage() {
         entry.note.toLowerCase().includes(q)
       );
     });
-  }, [thesesData, logTickerFilter, logSearch]);
+  }, [thesesData, logTickerFilter, logSearch, indexFundTickers]);
 
   const columns: DataTableColumn<EnrichedThesisRow>[] = useMemo(
     () => [
@@ -154,25 +167,19 @@ export function ThesesPage() {
         ),
       },
       {
-        key: "conviction",
-        header: "Conviction",
-        align: "center",
-        sortable: true,
-        sortValue: (t) => (t.conviction === "Høy" ? 3 : t.conviction === "Middels" ? 2 : 1),
-        render: (t) => <Badge variant={getConvictionVariant(t.conviction)}>{t.conviction}</Badge>,
-      },
-      {
         key: "weight",
-        header: "Vekt / Mål",
+        header: "Vekt",
         align: "right",
         sortable: true,
         sortValue: (t) => t.actualWeightPct,
-        render: (t) => (
-          <div className="inline-flex items-baseline gap-1">
-            <span className="font-medium text-primary">{formatPercent(t.actualWeightPct, 1)}</span>
-            <span className="text-[11px] text-muted">/ {formatPercent(t.targetWeightPct, 0)}</span>
-          </div>
-        ),
+        render: (t) =>
+          t.actualWeightPct > 0 ? (
+            <span className="font-medium text-primary">
+              {formatPercent(t.actualWeightPct, 1)}
+            </span>
+          ) : (
+            <span className="text-muted">–</span>
+          ),
       },
       {
         key: "coreThesis",

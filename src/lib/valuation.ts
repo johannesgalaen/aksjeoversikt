@@ -12,6 +12,7 @@ import type {
   TriggerStatus,
   ValuationComputation,
   ValuationConfig,
+  ValuationDiffItem,
   ValuationProbabilities,
 } from './types';
 
@@ -586,18 +587,29 @@ export function computeTriggerStatus(
   return { triggerStatus: 'in_range', distanceToBuyPct, distanceToSellPct };
 }
 
+export interface ComputeValuationOptions {
+  hasHistory?: boolean;
+}
+
 /**
  * Evaluates all 3 valuation models for a SINGLE company.
  * INVARIANT: Probability-weighted CAGR is strictly per-company — never aggregated across a portfolio.
+ * INVARIANT (#10): Before a company has been explicitly evaluated (`is_evaluated: true` or saved history),
+ * suppress placeholder Bear/Base/Bull CAGRs, weighted CAGR, margin of safety, and buy/sell triggers.
  */
 export function computeCompanyValuation(
   config: ValuationConfig,
-  livePrice?: number | null
+  livePrice?: number | null,
+  options?: ComputeValuationOptions
 ): ValuationComputation {
   const effectivePrice =
     livePrice !== undefined && livePrice !== null && livePrice > 0
       ? livePrice
       : config.current_price_override;
+
+  const isEvaluated =
+    config.is_evaluated === true ||
+    (config.is_evaluated === undefined && Boolean(options?.hasHistory));
 
   const normalizedProbabilities = normalizeProbabilities(config.probabilities);
   const driver = computeDriverModel(config, effectivePrice);
@@ -608,46 +620,56 @@ export function computeCompanyValuation(
   let bearCagrPct: number | null = null;
   let baseCagrPct: number | null = null;
   let bullCagrPct: number | null = null;
+  let marginOfSafetyPct: number | null = null;
+  let intrinsicValue: number | null = null;
+  let triggerStatus: TriggerStatus = 'in_range';
+  let buyBelow: number | null = null;
+  let sellAbove: number | null = null;
+  let distanceToBuyPct: number | null = null;
+  let distanceToSellPct: number | null = null;
 
-  if (config.active_model === 'driver') {
-    weightedCagrPct = driver.weightedCagrPct;
-    bearCagrPct = driver.scenarios.bear.totalCagrPct;
-    baseCagrPct = driver.scenarios.base.totalCagrPct;
-    bullCagrPct = driver.scenarios.bull.totalCagrPct;
-  } else if (config.active_model === 'target_price') {
-    weightedCagrPct = targetPrice.weightedCagrPct;
-    bearCagrPct = targetPrice.scenarios.bear.totalCagrPct;
-    baseCagrPct = targetPrice.scenarios.base.totalCagrPct;
-    bullCagrPct = targetPrice.scenarios.bull.totalCagrPct;
-  } else {
-    weightedCagrPct = dcf.impliedIrrPct;
-  }
-
-  // Margin of Safety (%) primarily from DCF; fallback to discounted base target at WACC if DCF unavailable.
-  let marginOfSafetyPct = dcf.marginOfSafetyPct;
-  let intrinsicValue = dcf.intrinsicValuePerShare;
-
-  if (marginOfSafetyPct === null && effectivePrice !== null && effectivePrice > 0) {
-    const activeTarget =
-      config.active_model === 'target_price'
-        ? targetPrice.weightedTargetPrice
-        : driver.weightedTargetPrice;
-    if (activeTarget !== null && activeTarget > 0) {
-      const discountFactor = Math.pow(
-        1 + config.dcf_model.discount_rate_pct / 100,
-        config.horizon_years
-      );
-      const pvTarget = activeTarget / discountFactor;
-      intrinsicValue = roundTo(pvTarget, 2);
-      marginOfSafetyPct = roundTo(((pvTarget - effectivePrice) / pvTarget) * 100, 2);
+  if (isEvaluated) {
+    if (config.active_model === 'driver') {
+      weightedCagrPct = driver.weightedCagrPct;
+      bearCagrPct = driver.scenarios.bear.totalCagrPct;
+      baseCagrPct = driver.scenarios.base.totalCagrPct;
+      bullCagrPct = driver.scenarios.bull.totalCagrPct;
+    } else if (config.active_model === 'target_price') {
+      weightedCagrPct = targetPrice.weightedCagrPct;
+      bearCagrPct = targetPrice.scenarios.bear.totalCagrPct;
+      baseCagrPct = targetPrice.scenarios.base.totalCagrPct;
+      bullCagrPct = targetPrice.scenarios.bull.totalCagrPct;
+    } else {
+      weightedCagrPct = dcf.impliedIrrPct;
     }
-  }
 
-  const { triggerStatus, distanceToBuyPct, distanceToSellPct } = computeTriggerStatus(
-    effectivePrice,
-    config.buy_below,
-    config.sell_above
-  );
+    // Margin of Safety (%) primarily from DCF; fallback to discounted base target at WACC if DCF unavailable.
+    marginOfSafetyPct = dcf.marginOfSafetyPct;
+    intrinsicValue = dcf.intrinsicValuePerShare;
+
+    if (marginOfSafetyPct === null && effectivePrice !== null && effectivePrice > 0) {
+      const activeTarget =
+        config.active_model === 'target_price'
+          ? targetPrice.weightedTargetPrice
+          : driver.weightedTargetPrice;
+      if (activeTarget !== null && activeTarget > 0) {
+        const discountFactor = Math.pow(
+          1 + config.dcf_model.discount_rate_pct / 100,
+          config.horizon_years
+        );
+        const pvTarget = activeTarget / discountFactor;
+        intrinsicValue = roundTo(pvTarget, 2);
+        marginOfSafetyPct = roundTo(((pvTarget - effectivePrice) / pvTarget) * 100, 2);
+      }
+    }
+
+    buyBelow = config.buy_below;
+    sellAbove = config.sell_above;
+    const triggers = computeTriggerStatus(effectivePrice, buyBelow, sellAbove);
+    triggerStatus = triggers.triggerStatus;
+    distanceToBuyPct = triggers.distanceToBuyPct;
+    distanceToSellPct = triggers.distanceToSellPct;
+  }
 
   const driverSensitivity = computeDriverSensitivity(config, effectivePrice);
   const dcfSensitivity = computeDcfSensitivity(config, effectivePrice);
@@ -658,6 +680,7 @@ export function computeCompanyValuation(
     currentPrice: effectivePrice,
     horizonYears: config.horizon_years,
     activeModel: config.active_model,
+    isEvaluated,
     normalizedProbabilities,
     driver,
     dcf,
@@ -669,11 +692,82 @@ export function computeCompanyValuation(
     marginOfSafetyPct,
     intrinsicValue,
     triggerStatus,
-    buyBelow: config.buy_below,
-    sellAbove: config.sell_above,
+    buyBelow,
+    sellAbove,
     distanceToBuyPct,
     distanceToSellPct,
     driverSensitivity,
     dcfSensitivity,
   };
+}
+
+/**
+ * Computes human-readable field-level differences between two valuation snapshots
+ * for the Valuation History & Assumption Log ("Hva antok jeg sist?").
+ */
+export function computeValuationDiff(
+  current: ValuationConfig,
+  previous: ValuationConfig
+): ValuationDiffItem[] {
+  const diffs: ValuationDiffItem[] = [];
+
+  const check = (
+    field: string,
+    label: string,
+    prevVal: string | number | null,
+    currVal: string | number | null,
+    unit?: string
+  ): void => {
+    const equal =
+      typeof prevVal === 'number' && typeof currVal === 'number'
+        ? Math.abs(prevVal - currVal) < 1e-6
+        : prevVal === currVal;
+    if (!equal) {
+      diffs.push({ field, label, previous: prevVal, current: currVal, unit });
+    }
+  };
+
+  check('active_model', 'Aktiv modell', previous.active_model, current.active_model);
+  check('horizon_years', 'Horisont', previous.horizon_years, current.horizon_years, 'år');
+  check('buy_below', 'Kjøp under', previous.buy_below, current.buy_below, current.currency);
+  check('sell_above', 'Selg over', previous.sell_above, current.sell_above, current.currency);
+
+  check('probabilities.bear', 'Sannsynlighet Bear', previous.probabilities.bear, current.probabilities.bear, '%');
+  check('probabilities.base', 'Sannsynlighet Base', previous.probabilities.base, current.probabilities.base, '%');
+  check('probabilities.bull', 'Sannsynlighet Bull', previous.probabilities.bull, current.probabilities.bull, '%');
+
+  check('baseline.eps', 'Start-EPS', previous.baseline.eps, current.baseline.eps, current.currency);
+  check('baseline.fcf_per_share', 'Start-FCF/aksje', previous.baseline.fcf_per_share, current.baseline.fcf_per_share, current.currency);
+  check('baseline.revenue_per_share', 'Start-omsetning/aksje', previous.baseline.revenue_per_share, current.baseline.revenue_per_share, current.currency);
+  check('baseline.net_debt_per_share', 'Netto gjeld/aksje', previous.baseline.net_debt_per_share, current.baseline.net_debt_per_share, current.currency);
+
+  check('driver_model.metric', 'Driver-metrikk', previous.driver_model.metric, current.driver_model.metric);
+
+  const scenarioLabels: Array<{ key: ScenarioKey; title: string }> = [
+    { key: 'bear', title: 'Bear' },
+    { key: 'base', title: 'Base' },
+    { key: 'bull', title: 'Bull' },
+  ];
+
+  for (const { key, title } of scenarioLabels) {
+    const p = previous.driver_model.scenarios[key];
+    const c = current.driver_model.scenarios[key];
+    check(`driver_model.scenarios.${key}.metric_cagr_pct`, `${title} vekst`, p.metric_cagr_pct, c.metric_cagr_pct, '%');
+    check(`driver_model.scenarios.${key}.buyback_pct`, `${title} tilbakekjøp`, p.buyback_pct, c.buyback_pct, '%');
+    check(`driver_model.scenarios.${key}.dividend_yield_pct`, `${title} utbytteyield`, p.dividend_yield_pct, c.dividend_yield_pct, '%');
+    check(`driver_model.scenarios.${key}.exit_multiple`, `${title} sluttmultippel`, p.exit_multiple, c.exit_multiple, 'x');
+  }
+
+  check('dcf_model.fcf_per_share', 'DCF FCF/aksje', previous.dcf_model.fcf_per_share, current.dcf_model.fcf_per_share, current.currency);
+  check('dcf_model.growth_years_1_5_pct', 'DCF 5-års vekst', previous.dcf_model.growth_years_1_5_pct, current.dcf_model.growth_years_1_5_pct, '%');
+  check('dcf_model.discount_rate_pct', 'DCF WACC', previous.dcf_model.discount_rate_pct, current.dcf_model.discount_rate_pct, '%');
+  check('dcf_model.terminal_growth_pct', 'DCF terminalvekst', previous.dcf_model.terminal_growth_pct, current.dcf_model.terminal_growth_pct, '%');
+  check('dcf_model.net_debt_per_share', 'DCF netto gjeld/aksje', previous.dcf_model.net_debt_per_share, current.dcf_model.net_debt_per_share, current.currency);
+
+  check('target_price_model.dividend_yield_pct', 'Målpris utbytteyield', previous.target_price_model.dividend_yield_pct, current.target_price_model.dividend_yield_pct, '%');
+  check('target_price_model.scenarios.bear', 'Målpris Bear', previous.target_price_model.scenarios.bear, current.target_price_model.scenarios.bear, current.currency);
+  check('target_price_model.scenarios.base', 'Målpris Base', previous.target_price_model.scenarios.base, current.target_price_model.scenarios.base, current.currency);
+  check('target_price_model.scenarios.bull', 'Målpris Bull', previous.target_price_model.scenarios.bull, current.target_price_model.scenarios.bull, current.currency);
+
+  return diffs;
 }

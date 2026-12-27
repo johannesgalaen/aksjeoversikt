@@ -20,7 +20,7 @@ const SIZE_CLASSES: Record<ModalSize, string> = {
   sm: "max-w-[420px]",
   md: "max-w-[540px]",
   lg: "max-w-[700px]",
-  xl: "max-w-[900px]",
+  xl: "max-w-[1080px]",
 };
 
 export function Modal({

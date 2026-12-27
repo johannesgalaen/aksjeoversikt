@@ -35,13 +35,16 @@ export function resolveDataDir(options: ResolveDataDirOptions = {}): DataDirInfo
   const envDirRaw =
     options.envDataDir !== undefined ? options.envDataDir : process.env.DATA_DIR;
 
+  const demoDir = path.resolve(cwd, 'demo-data');
+
   if (envDirRaw && envDirRaw.trim().length > 0) {
     const resolvedEnv = path.resolve(cwd, envDirRaw.trim());
     if (isExistingDirectory(resolvedEnv)) {
+      const isDemoPath = resolvedEnv === demoDir;
       return {
         dir: resolvedEnv,
-        isDemo: false,
-        source: 'env',
+        isDemo: isDemoPath,
+        source: isDemoPath ? 'demo' : 'env',
       };
     }
   }
@@ -55,7 +58,6 @@ export function resolveDataDir(options: ResolveDataDirOptions = {}): DataDirInfo
     };
   }
 
-  const demoDir = path.resolve(cwd, 'demo-data');
   return {
     dir: demoDir,
     isDemo: true,
@@ -143,6 +145,65 @@ export function sanitizeFilename(filename: string): string {
     throw new Error(`Ugyldig filnavn: "${filename}"`);
   }
   return trimmed;
+}
+
+export const ALLOWED_IMAGE_EXTENSIONS = ['.png', '.jpg', '.jpeg', '.webp', '.gif'] as const;
+export const ALLOWED_QUARTER_FILE_EXTENSIONS = ['.pdf', '.md', '.txt'] as const;
+
+/**
+ * Validates an existing filename against both path-traversal rules and an extension whitelist.
+ */
+export function validateSafeFilenameWithExtension(
+  filename: string,
+  allowedExtensions: readonly string[]
+): { filename: string; ext: string } {
+  const safe = sanitizeFilename(filename);
+  const ext = path.extname(safe).toLowerCase();
+  if (!ext || !allowedExtensions.includes(ext)) {
+    throw new Error(
+      `Ugyldig filtype "${ext || '(mangler)'}". Tillatte filtyper: ${allowedExtensions.join(', ')}`
+    );
+  }
+  return { filename: safe, ext };
+}
+
+/**
+ * Generates a safe, collision-resistant filename from an uploaded original filename.
+ */
+export function buildSafeUploadedFilename(
+  originalName: string,
+  allowedExtensions: readonly string[],
+  prefix?: string
+): { filename: string; ext: string } {
+  const rawBase = path.basename(originalName.trim());
+  const ext = path.extname(rawBase).toLowerCase();
+  if (!ext || !allowedExtensions.includes(ext)) {
+    throw new Error(
+      `Ugyldig filtype "${ext || '(mangler)'}". Tillatte filtyper: ${allowedExtensions.join(', ')}`
+    );
+  }
+  const stemRaw = rawBase.slice(0, rawBase.length - ext.length);
+  const cleanStem = stemRaw
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^A-Za-z0-9_-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .toLowerCase()
+    .slice(0, 60) || 'file';
+
+  const cleanPrefix = prefix
+    ? prefix
+        .replace(/[^A-Za-z0-9_-]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, 32)
+    : '';
+
+  const stamp = Date.now().toString(36);
+  const candidate = cleanPrefix
+    ? `${cleanPrefix}-${cleanStem}-${stamp}${ext}`
+    : `${cleanStem}-${stamp}${ext}`;
+
+  return { filename: sanitizeFilename(candidate), ext };
 }
 
 /**

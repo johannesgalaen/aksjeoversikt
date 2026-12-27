@@ -1,0 +1,80 @@
+# Utbytteoppsett og overstyringer for MSFT
+ticker: MSFT
+currency: USD
+withholding_tax_pct: 15
+frequency: quarterly
+annual_ordinary_dps_override: 3.32
+next_ex_date_override: "2027-02-18"
+next_pay_date_override: "2027-03-11"
+next_dps_override: 0.83
+events_override:
+  - ex_date: "2023-02-15"
+    pay_date: "2023-03-09"
+    amount_per_share: 0.68
+    is_extraordinary: false
+  - ex_date: "2023-05-17"
+    pay_date: "2023-06-08"
+    amount_per_share: 0.68
+    is_extraordinary: false
+  - ex_date: "2023-08-16"
+    pay_date: "2023-09-14"
+    amount_per_share: 0.68
+    is_extraordinary: false
+  - ex_date: "2023-11-15"
+    pay_date: "2023-12-14"
+    amount_per_share: 0.75
+    is_extraordinary: false
+  - ex_date: "2024-02-14"
+    pay_date: "2024-03-14"
+    amount_per_share: 0.75
+    is_extraordinary: false
+  - ex_date: "2024-05-15"
+    pay_date: "2024-06-13"
+    amount_per_share: 0.75
+    is_extraordinary: false
+  - ex_date: "2024-08-15"
+    pay_date: "2024-09-12"
+    amount_per_share: 0.75
+    is_extraordinary: false
+  - ex_date: "2024-11-21"
+    pay_date: "2024-12-12"
+    amount_per_share: 0.75
+    is_extraordinary: false
+  - ex_date: "2025-02-20"
+    pay_date: "2025-03-13"
+    amount_per_share: 0.75
+    is_extraordinary: false
+  - ex_date: "2025-05-15"
+    pay_date: "2025-06-12"
+    amount_per_share: 0.75
+    is_extraordinary: false
+  - ex_date: "2025-08-21"
+    pay_date: "2025-09-11"
+    amount_per_share: 0.75
+    is_extraordinary: false
+  - ex_date: "2025-11-20"
+    pay_date: "2025-12-11"
+    amount_per_share: 0.75
+    is_extraordinary: false
+  - ex_date: "2026-02-19"
+    pay_date: "2026-03-12"
+    amount_per_share: 0.83
+    is_extraordinary: false
+    note: Økt kvartalsutbytte (+10,7 %)
+  - ex_date: "2026-05-21"
+    pay_date: "2026-06-12"
+    amount_per_share: 0.83
+    is_extraordinary: false
+  - ex_date: "2026-08-20"
+    pay_date: "2026-09-10"
+    amount_per_share: 0.83
+    is_extraordinary: false
+  - ex_date: "2026-11-19"
+    pay_date: "2026-12-10"
+    amount_per_share: 0.83
+    is_extraordinary: false
+    note: Q4 2026 kvartalsutbytte (klar til bekreftelse)
+  - ex_date: "2027-02-18"
+    pay_date: "2027-03-11"
+    amount_per_share: 0.83
+    is_extraordinary: false

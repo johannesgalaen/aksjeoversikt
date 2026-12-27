@@ -233,7 +233,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="w-full max-w-[560px] bg-surface border border-hairline rounded-[8px] overflow-hidden shadow-2xl">
+      <div className="w-full max-w-[560px] bg-surface border border-hairline rounded-[8px] overflow-hidden shadow-lg">
         {/* Search input bar */}
         <div className="flex items-center gap-2.5 px-3.5 h-12 border-b border-divider">
           <Search className="h-4 w-4 text-muted shrink-0" strokeWidth={1.7} />

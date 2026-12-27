@@ -84,6 +84,20 @@ describe('resolveDataDir', () => {
       label: 'Demo-data',
     });
   });
+
+  it('recognizes DATA_DIR=./demo-data as isDemo: true, source: demo so demo-data is NEVER mutated', async () => {
+    const root = await makeTempDir();
+    const demoDir = path.join(root, 'demo-data');
+    await fs.mkdir(demoDir, { recursive: true });
+
+    const res = resolveDataDir({ cwd: root, envDataDir: './demo-data' });
+    expect(res).toEqual({
+      dir: demoDir,
+      isDemo: true,
+      source: 'demo',
+    });
+    expect(getDataSourceBadge(res).isDemo).toBe(true);
+  });
 });
 
 describe('path safety helpers', () => {

@@ -7,6 +7,7 @@ import {
   LayoutDashboard,
   Building2,
   Calculator,
+  Coins,
   Calendar,
   Newspaper,
   BookOpen,
@@ -27,6 +28,7 @@ export const NAV_ITEMS: readonly NavItem[] = [
   { href: "/", label: "Oversikt", icon: LayoutDashboard },
   { href: "/companies", label: "Selskaper", icon: Building2, matchPrefix: "/companies" },
   { href: "/valuation", label: "Valuation", icon: Calculator, matchPrefix: "/valuation" },
+  { href: "/dividends", label: "Utbytte", icon: Coins, matchPrefix: "/dividends" },
   { href: "/calendar", label: "Kalender", icon: Calendar, matchPrefix: "/calendar" },
   { href: "/news", label: "Nyheter", icon: Newspaper, matchPrefix: "/news" },
   { href: "/theses", label: "Teser", icon: BookOpen, matchPrefix: "/theses" },
@@ -70,10 +72,10 @@ export function IconRail() {
               <rect x="12.8" y="2" width="3.2" height="14" rx="1" fill="var(--accent)" />
             </svg>
           </div>
-          <span className="text-[9.5px] font-mono text-muted mt-1 leading-none">v1.0</span>
+          <span className="text-[9.5px] font-mono text-muted mt-1 leading-none">v1.5</span>
         </Link>
 
-        <nav className="flex flex-col items-center gap-1 w-full px-0.5">
+        <nav className="flex flex-col items-center gap-0.5 w-full px-0.5">
           {NAV_ITEMS.map((item) => {
             const active = isActive(item);
             const Icon = item.icon;
@@ -83,7 +85,7 @@ export function IconRail() {
                 href={item.href}
                 aria-current={active ? "page" : undefined}
                 className={[
-                  "relative w-full py-2 px-0.5 rounded-[6px] flex flex-col items-center justify-center gap-1 transition-colors duration-150",
+                  "relative w-full py-1.5 px-0.5 rounded-[6px] flex flex-col items-center justify-center gap-1 transition-colors duration-150",
                   active
                     ? "bg-control-active text-primary"
                     : "text-secondary hover:text-primary hover:bg-control/70",
@@ -91,7 +93,7 @@ export function IconRail() {
               >
                 {active && (
                   <span
-                    className="absolute left-0 top-2 bottom-2 w-[2px] rounded-r bg-accent"
+                    className="absolute left-0 top-1.5 bottom-1.5 w-[2px] rounded-r bg-accent"
                     aria-hidden="true"
                   />
                 )}

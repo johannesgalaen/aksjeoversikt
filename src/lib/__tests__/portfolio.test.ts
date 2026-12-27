@@ -1,13 +1,25 @@
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
+  buildActualPortfolioTwrSeries,
   buildPortfolioPerformanceSeries,
   computePortfolioState,
   computeTransactionLedgers,
 } from '../portfolio';
+import {
+  addCompany,
+  appendTransaction,
+  readCompany,
+  readThesis,
+  writeAccounts,
+} from '../storage';
 import type {
   Account,
   CompanyConfig,
   CompanyQuartersFile,
+  FxHistoryResult,
   FxRatesResult,
   MarketQuote,
   PriceHistoryResult,
@@ -330,6 +342,7 @@ describe('followUps and portfolio performance series', () => {
     const evoValuation: ValuationConfig = {
       ticker: 'EVO.ST',
       currency: 'SEK',
+      is_evaluated: true,
       active_model: 'driver',
       horizon_years: 4,
       current_price_override: 990,
@@ -417,5 +430,346 @@ describe('followUps and portfolio performance series', () => {
     expect(perf.osebxReturnPct).toBeCloseTo(10, 1);
     expect(perf.sp500ReturnPct).toBeCloseTo(16, 1);
     expect(perf.isFallback).toBe(false);
+  });
+
+  it('decomposes daily & unrealized NOK gains into exact Price + FX effects (#8) and splits stocks/indexFunds/BSU/savings (#13)', () => {
+    const fxWithPrev: FxRatesResult = {
+      base: 'NOK',
+      rates: { NOK: 1, USD: 11.0 },
+      previousRates: { NOK: 1, USD: 10.5 }, // +0.50 NOK/USD daily FX move
+      dailyChangePct: { NOK: 0, USD: 4.762 },
+      updatedAt: '2026-12-26T10:00:00Z',
+      source: 'live',
+      isStale: false,
+    };
+
+    const companiesWithFund: CompanyConfig[] = [
+      ...baseCompanies,
+      {
+        ticker: 'GLOB-IDX',
+        name: 'Global Indeksfond',
+        exchange: 'ISE',
+        currency: 'NOK',
+        sector: 'Indeksfond',
+        country: 'Global',
+        status: 'portfolio',
+        asset_type: 'index_fund',
+        next_earnings_date: '2027-01-10',
+        tags: [],
+      },
+    ];
+
+    const txsWithFund: Transaction[] = [
+      ...baseTransactions,
+      {
+        id: '6',
+        date: '2025-02-01',
+        account_id: 'nordnet-ask',
+        ticker: 'GLOB-IDX',
+        type: 'opening_balance',
+        shares: 100,
+        price: 100,
+        currency: 'NOK',
+        fx_rate: 1,
+        fee: 0,
+        note: '',
+      },
+    ];
+
+    const quotesWithFund: Record<string, MarketQuote> = {
+      ...baseQuotes,
+      'GLOB-IDX': {
+        ticker: 'GLOB-IDX',
+        price: 120,
+        previousClose: 120,
+        dailyChange: 0,
+        dailyChangePct: 0,
+        currency: 'NOK',
+        updatedAt: '2026-12-26T10:00:00Z',
+        source: 'live',
+        isStale: false,
+      },
+    };
+
+    // Give the index fund a stale thesis to prove #13 excludes index_fund from single-stock followUps
+    const fundStaleThesis: ThesisDocument = {
+      frontmatter: {
+        ticker: 'GLOB-IDX',
+        status: 'portfolio',
+        conviction: 'Middels',
+        target_weight_pct: 0,
+        last_updated: '2025-01-01',
+      },
+      content: '',
+      sections: {
+        coreThesis: '',
+        moat: [],
+        catalysts: [],
+        risks: [],
+        killCriteria: [],
+        decisionLog: [],
+        newsNotes: [],
+      },
+    };
+
+    const state = computePortfolioState({
+      accounts: baseAccounts,
+      transactions: txsWithFund,
+      companies: companiesWithFund,
+      theses: { 'GLOB-IDX': fundStaleThesis },
+      valuations: {},
+      quarters: {},
+      quotes: quotesWithFund,
+      fxRates: fxWithPrev,
+      referenceDate: new Date('2026-12-26T12:00:00Z'),
+    });
+
+    // MSFT: 10 shares, GAV = 400 USD @ 10.50 FX (= 42,000 NOK), price = 450 USD (prev 445 USD), FX = 11.00 (prev 10.50)
+    // Current value = 10 * 450 * 11.00 = 49,500 NOK; Prev value = 10 * 445 * 10.50 = 46,725 NOK
+    // Total dailyChangeNok = +2,775 NOK
+    //   dailyPriceEffectNok = 10 * (450 - 445) * 10.50 = +525 NOK
+    //   dailyFxEffectNok = 2,775 - 525 = +2,250 NOK (= 10 * 450 * 0.50)
+    const msft = state.holdings.find((h) => h.ticker === 'MSFT')!;
+    expect(msft.dailyChangeNok).toBeCloseTo(2775, 2);
+    expect(msft.dailyPriceEffectNok).toBeCloseTo(525, 2);
+    expect(msft.dailyFxEffectNok).toBeCloseTo(2250, 2);
+    expect(msft.dailyPriceEffectNok + msft.dailyFxEffectNok).toBeCloseTo(msft.dailyChangeNok, 2);
+
+    // Unrealized decomposition for MSFT:
+    //   Total unrealized = 49,500 - 42,000 = +7,500 NOK
+    //   Local price gain = 10 * (450 - 400) = +500 USD => +12.50%
+    //   Price gain at current FX = 500 * 11.00 = +5,500 NOK
+    //   FX gain on original cost = 4,000 * (11.00 - 10.50) = +2,000 NOK => +4.76%
+    expect(msft.unrealizedGainNok).toBeCloseTo(7500, 2);
+    expect(msft.unrealizedPriceGainNok).toBeCloseTo(5500, 2);
+    expect(msft.unrealizedFxGainNok).toBeCloseTo(2000, 2);
+    expect(msft.unrealizedPriceGainNok + msft.unrealizedFxGainNok).toBeCloseTo(
+      msft.unrealizedGainNok,
+      2
+    );
+    expect(msft.unrealizedLocalGainPct).toBeCloseTo(12.5, 2);
+    expect(msft.unrealizedFxGainPct).toBeCloseTo(((11.0 - 10.5) / 10.5) * 100, 2);
+
+    // Portfolio summary invariants (#8)
+    expect(state.summary.dailyPriceEffectNok + state.summary.dailyFxEffectNok).toBeCloseTo(
+      state.summary.dailyChangeNok,
+      2
+    );
+    expect(
+      state.summary.totalUnrealizedPriceGainNok + state.summary.totalUnrealizedFxGainNok
+    ).toBeCloseTo(state.summary.totalUnrealizedGainNok, 2);
+
+    // #13 Allocation breakdown: stocks vs index funds, BSU vs high-yield savings
+    expect(state.summary.stocksValueNok).toBeCloseTo(93_000, 2); // EQNR 43.5k + MSFT 49.5k
+    expect(state.summary.indexFundsValueNok).toBeCloseTo(12_000, 2); // GLOB-IDX 100*120
+    expect(state.summary.stocksValueNok + state.summary.indexFundsValueNok).toBeCloseTo(
+      state.summary.equityValueNok,
+      2
+    );
+    expect(state.summary.bsuCashNok).toBeCloseTo(165_000, 2);
+    expect(state.summary.highYieldSavingsCashNok).toBeCloseTo(92_000, 2);
+    expect(state.summary.bsuCashNok + state.summary.highYieldSavingsCashNok).toBeCloseTo(
+      state.summary.savingsCashNok,
+      2
+    );
+
+    // #13 Index funds are excluded from single-stock followUps (no stale_thesis or upcoming_earnings)
+    expect(state.followUps.filter((f) => f.ticker === 'GLOB-IDX')).toHaveLength(0);
+  });
+
+  it('builds actual_twr starting strictly at trackingStartDate, handles <2 days honestly, and has 0% fake return on mid-period buys/FX (#14)', () => {
+    const usdHist: PriceHistoryResult = {
+      ticker: 'MSFT',
+      range: '1Y',
+      currency: 'USD',
+      points: [
+        // Prior dates BEFORE trackingStartDate — MUST NEVER appear in actual_twr!
+        { date: '2026-01-02', open: 350, high: 350, low: 350, close: 350, volume: 100 },
+        { date: '2026-05-01', open: 390, high: 390, low: 390, close: 390, volume: 100 },
+        // On & after trackingStartDate (2026-06-01)
+        { date: '2026-06-01', open: 400, high: 400, low: 400, close: 400, volume: 100 },
+        { date: '2026-06-02', open: 400, high: 400, low: 400, close: 400, volume: 100 },
+        { date: '2026-06-03', open: 440, high: 440, low: 440, close: 440, volume: 100 }, // +10% price
+      ],
+      startDate: '2026-01-02',
+      endDate: '2026-06-03',
+      totalChangePct: 25.71,
+      cagrPct: 25.71,
+      source: 'live',
+      isStale: false,
+    };
+
+    const usdFxHist: FxHistoryResult = {
+      currency: 'USD',
+      range: '1Y',
+      points: [
+        { date: '2026-06-01', rate: 10.0 },
+        { date: '2026-06-02', rate: 10.0 },
+        { date: '2026-06-03', rate: 10.0 },
+      ],
+      source: 'live',
+      isStale: false,
+    };
+
+    const txs: Transaction[] = [
+      {
+        id: 'tx-open',
+        date: '2026-06-01',
+        account_id: 'nordnet-af',
+        ticker: 'MSFT',
+        type: 'opening_balance',
+        shares: 10,
+        price: 400,
+        currency: 'USD',
+        fx_rate: 10,
+        fee: 0,
+        note: '',
+      },
+      {
+        // Big mid-period buy on a flat price day -> MUST cause 0.00% return on 2026-06-02!
+        id: 'tx-buy',
+        date: '2026-06-02',
+        account_id: 'nordnet-af',
+        ticker: 'MSFT',
+        type: 'buy',
+        shares: 40,
+        price: 400,
+        currency: 'USD',
+        fx_rate: 10,
+        fee: 0,
+        note: '',
+      },
+    ];
+
+    const state = computePortfolioState({
+      accounts: baseAccounts,
+      transactions: txs,
+      companies: baseCompanies,
+      theses: {},
+      valuations: {},
+      quarters: {},
+      quotes: baseQuotes,
+      fxRates: baseFx,
+      referenceDate: new Date('2026-06-03T12:00:00Z'),
+    });
+
+    const actual = buildActualPortfolioTwrSeries({
+      holdings: state.holdings,
+      transactions: txs,
+      range: '1Y',
+      holdingHistories: { MSFT: usdHist },
+      osebxHistory: null,
+      sp500History: null,
+      fxRates: baseFx,
+      fxHistories: { USD: usdFxHist },
+      referenceDate: new Date('2026-06-03T12:00:00Z'),
+    });
+
+    expect(actual.mode).toBe('actual_twr');
+    expect(actual.trackingStartDate).toBe('2026-06-01');
+    expect(actual.hasSufficientHistory).toBe(true);
+    expect(actual.points.map((p) => p.date)).toEqual(['2026-06-01', '2026-06-02', '2026-06-03']);
+    // Never plots before trackingStartDate
+    expect(actual.points[0].date).toBe('2026-06-01');
+    // Day 2 massive 4x buy on flat price -> 0.00% TWR return
+    expect(actual.points[1].portfolioReturnPct).toBeCloseTo(0, 2);
+    // Day 3 +10% price move -> exact +10.00% TWR return
+    expect(actual.points[2].portfolioReturnPct).toBeCloseTo(10, 2);
+
+    // Same-day import (< 2 trading days since trackingStartDate) -> honest hasSufficientHistory: false
+    const sameDayTxs: Transaction[] = [
+      {
+        id: 'tx-today',
+        date: '2026-06-03',
+        account_id: 'nordnet-af',
+        ticker: 'MSFT',
+        type: 'opening_balance',
+        shares: 10,
+        price: 440,
+        currency: 'USD',
+        fx_rate: 10,
+        fee: 0,
+        note: '',
+      },
+    ];
+    const insufficient = buildActualPortfolioTwrSeries({
+      holdings: state.holdings,
+      transactions: sameDayTxs,
+      range: '1Y',
+      holdingHistories: { MSFT: usdHist },
+      osebxHistory: null,
+      sp500History: null,
+      fxRates: baseFx,
+      fxHistories: { USD: usdFxHist },
+      referenceDate: new Date('2026-06-03T12:00:00Z'),
+    });
+    expect(insufficient.mode).toBe('actual_twr');
+    expect(insufficient.trackingStartDate).toBe('2026-06-03');
+    expect(insufficient.hasSufficientHistory).toBe(false);
+    expect(insufficient.points).toEqual([]);
+  });
+
+  it('enforces hard watchlist/portfolio invariant: owned shares NEVER appear in watchlist and buy auto-promotes company.yaml (#27)', async () => {
+    // 1. Even if company.yaml has stale status: 'watchlist' while shares > 0, watchlist MUST exclude it
+    const staleWatchlistCompanies: CompanyConfig[] = baseCompanies.map((c) =>
+      c.ticker === 'EQNR.OL' ? { ...c, status: 'watchlist' as const } : c
+    );
+    const state = computePortfolioState({
+      accounts: baseAccounts,
+      transactions: baseTransactions,
+      companies: staleWatchlistCompanies,
+      theses: {},
+      valuations: {},
+      quarters: {},
+      quotes: baseQuotes,
+      fxRates: baseFx,
+      referenceDate: new Date('2026-12-26T12:00:00Z'),
+    });
+
+    expect(state.holdings.some((h) => h.ticker === 'EQNR.OL')).toBe(true);
+    expect(state.watchlist.some((w) => w.ticker === 'EQNR.OL')).toBe(false);
+    // EVO.ST has 0 shares -> still appears in watchlist
+    expect(state.watchlist.some((w) => w.ticker === 'EVO.ST')).toBe(true);
+
+    // 2. appendTransaction(buy) on disk auto-promotes watchlist company.yaml & thesis.md -> portfolio
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'aksjeoversikt-promote-'));
+    try {
+      await fs.mkdir(path.join(tmpDir, 'companies'), { recursive: true });
+      await writeAccounts([baseAccounts[0]], tmpDir);
+      await addCompany(
+        {
+          ticker: 'EVO.ST',
+          name: 'Evolution AB',
+          exchange: 'STO',
+          currency: 'SEK',
+          sector: 'Gaming',
+          country: 'Sverige',
+          status: 'watchlist',
+        },
+        tmpDir
+      );
+      expect((await readCompany('EVO.ST', tmpDir))?.status).toBe('watchlist');
+
+      await appendTransaction(
+        {
+          date: '2026-12-26',
+          account_id: 'nordnet-ask',
+          ticker: 'EVO.ST',
+          type: 'buy',
+          shares: 10,
+          price: 900,
+          currency: 'SEK',
+          fx_rate: 1.02,
+          fee: 49,
+          note: 'Første kjøp',
+        },
+        tmpDir
+      );
+
+      expect((await readCompany('EVO.ST', tmpDir))?.status).toBe('portfolio');
+      expect((await readThesis('EVO.ST', tmpDir))?.frontmatter.status).toBe('portfolio');
+    } finally {
+      await fs.rm(tmpDir, { recursive: true, force: true });
+    }
   });
 });

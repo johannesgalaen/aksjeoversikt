@@ -11,6 +11,7 @@ const ROUTE_TITLES: Record<string, { title: string; subtitle?: string }> = {
   "/": { title: "Oversikt", subtitle: "Portefølje & nøkkeltall" },
   "/companies": { title: "Selskaper", subtitle: "Portefølje & Watchlist" },
   "/valuation": { title: "Valuation", subtitle: "Rangert mulighetsunivers" },
+  "/dividends": { title: "Utbytte", subtitle: "Utbytteoversikt, kalender & snøball" },
   "/calendar": { title: "Kvartalskalender", subtitle: "Kommende & nylige rapporter" },
   "/news": { title: "Nyheter & Briefs", subtitle: "Børsmeldinger, RSS & AI-oppsummeringer" },
   "/theses": { title: "Teser & Dagbok", subtitle: "Investeringsteser & beslutningslogg" },

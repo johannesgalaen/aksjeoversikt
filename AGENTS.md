@@ -37,6 +37,11 @@ Når brukeren kjører `/swarm`:
   - **QA & Design-kritiker:** **`Gemini 4 Neon (High)`** *(for skarp visuell kritikk av skjermbilder)*
   - **Datamotor, API & Finansmatte:** **`Orchestrator (Neon)`**
   - **Sider & Interaktivitet:** **`Orchestrator (Neon)`**
+- **Kvotefallback & automatisk pause/gjenopptakelse:**
+  - Dersom Gemini-kvoten (5t eller ukentlig) går tom midt i en oppgave, skal koordinatoren **umiddelbart bytte modell** (`swarm{action:"model", ...}` — aldri `kill` og re-`add`, så hele konteksten bevares) i følgende rekkefølge med tilsvarende kvalitetsnivå (DoD ≥ 9,0/10):
+    1. **Claude først:** **`Claude Opus 5.5 (High)`** på *Designsystem & App-shell* og *QA & Design-kritiker*, og **`Claude Sonnet 5.5 (High)`** (evt. `Claude Opus 5.5 (High)` dersom kompleksiteten krever det) på *Datamotor*, *Sider* og *Koordinator*.
+    2. **Deretter GPT** *(dersom en GPT-modell på tilsvarende kvalitetsnivå er tilgjengelig i `swarm{action:"models"}`)*.
+  - **Kvalitetsgaranti & timer ved uttømt kvote:** Ikke nedgrader til svake modeller som kompromitterer UI- eller kodekvalitet (≥ 9,0/10). Dersom ingen tilgjengelig modell med tilstrekkelig kvalitet har kvote igjen, skal koordinatoren lese `quota_resets` fra `swarm{action:"models"}`, sette en engangs-timer med `schedule` (`DurationSeconds` til rett etter nullstillingstidspunktet), og automatisk gjenoppta arbeidet og bytte tilbake når ny kvote er tilgjengelig.
 - **Isolasjon & brief-krav:** Hver arbeider starter med blank historikk. Koordinatoren SKAL skrive konkrete verktøykrav direkte i hver brief, og gi parallelle kode-arbeidere `workspace: "share"`.
 - **Verktøy per rolle:**
   - *Designsystem & App-shell:* `browser`-subagent / **Chrome DevTools** mot offentlige sider på `https://fiscal.ai` + `.design-ref/fiscal-ai-reference.jpg`, samt **Context7** og **Vercel**-skills.

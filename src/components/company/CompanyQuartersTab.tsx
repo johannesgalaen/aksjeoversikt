@@ -1,7 +1,7 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
-import { Check, Edit3, ExternalLink, FileText, Plus, Save } from "lucide-react";
+import React, { useMemo, useRef, useState } from "react";
+import { Check, Edit3, ExternalLink, FileText, Plus, Save, Upload, Video } from "lucide-react";
 import {
   Badge,
   Button,
@@ -16,6 +16,7 @@ import {
   MarkdownContent,
   formatQuarterMillions,
   formatShortDate,
+  getQuarterDocTypeLabel,
   getThesisImpactVariant,
   signedToneClass,
 } from "@/components/shared";
@@ -24,6 +25,7 @@ import { useToast } from "@/contexts/ToastContext";
 import type {
   CompanyDetailResponse,
   CompanyQuartersFile,
+  QuarterDocumentType,
   QuarterMetricEntry,
   QuarterNote,
   ThesisImpact,
@@ -356,6 +358,17 @@ export function CompanyQuartersTab({
   const [togglingPeriod, setTogglingPeriod] = useState<string | null>(null);
   const [isAddOpen, setIsAddOpen] = useState(false);
 
+  // Document upload modal state
+  const [isUploadDocOpen, setIsUploadDocOpen] = useState(false);
+  const [uploadDocType, setUploadDocType] = useState<QuarterDocumentType>("report");
+  const [uploadDocLabel, setUploadDocLabel] = useState("");
+  const [uploadSourceUrl, setUploadSourceUrl] = useState("");
+  const [uploadFile, setUploadFile] = useState<File | null>(null);
+  const [uploadingDoc, setUploadingDoc] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const [isDraggingFile, setIsDraggingFile] = useState(false);
+  const docFileInputRef = useRef<HTMLInputElement | null>(null);
+
   // Note editor state
   const [editingNote, setEditingNote] = useState(false);
   const [noteDraft, setNoteDraft] = useState("");
@@ -474,6 +487,61 @@ export function CompanyQuartersTab({
     setImpactDraft(activeNote?.frontmatter.thesis_impact ?? activeQuarter.thesis_impact);
     setPdfDraft(activeNote?.frontmatter.pdf_url ?? "");
     setEditingNote(true);
+  };
+
+  const handleUploadQuarterDocument = async (
+    fileToUpload: File,
+    docType: QuarterDocumentType,
+    label?: string,
+    sourceUrl?: string
+  ) => {
+    if (!activeQuarter) return;
+    setUploadingDoc(true);
+    setUploadError(null);
+    try {
+      const formData = new FormData();
+      formData.append("file", fileToUpload);
+      formData.append("period", activeQuarter.period);
+      formData.append("type", docType);
+      if (label?.trim()) formData.append("label", label.trim());
+      if (sourceUrl?.trim()) formData.append("source_url", sourceUrl.trim());
+
+      const res = await fetch(
+        `/api/companies/${encodeURIComponent(company.ticker)}/quarters/files`,
+        {
+          method: "POST",
+          body: formData,
+        }
+      );
+
+      const body = (await res.json().catch(() => ({}))) as {
+        metrics?: CompanyQuartersFile;
+        filename?: string;
+        error?: string;
+      };
+
+      if (!res.ok || !body.metrics) {
+        const msg = body.error ?? "Kunne ikke laste opp kvartalsdokument.";
+        setUploadError(msg);
+        toast.error("Opplasting feilet", msg);
+        return;
+      }
+
+      onQuartersUpdated(body.metrics, null);
+      toast.success(
+        "Dokument lagret",
+        `${body.filename ?? fileToUpload.name} er lagt til i quarters/files/.`
+      );
+      bumpDataVersion();
+      setIsUploadDocOpen(false);
+      setUploadFile(null);
+      setUploadDocLabel("");
+      setUploadSourceUrl("");
+    } catch {
+      setUploadError("Nettverksfeil ved opplasting av dokument.");
+    } finally {
+      setUploadingDoc(false);
+    }
   };
 
   const handleSaveNote = async () => {
@@ -642,6 +710,7 @@ export function CompanyQuartersTab({
                       {kpi.label}
                     </th>
                   ))}
+                  <th className="px-3 py-2 text-center font-medium">Dok.</th>
                   <th className="px-3 py-2 text-center font-medium">Tese-sjekk</th>
                   <th className="px-3 py-2 text-right font-medium">Status</th>
                 </tr>
@@ -710,6 +779,13 @@ export function CompanyQuartersTab({
                         );
                       })}
                       <td className="px-3 py-2.5 text-center whitespace-nowrap">
+                        {q.documents && q.documents.length > 0 ? (
+                          <Badge variant="neutral">{q.documents.length} PDF</Badge>
+                        ) : (
+                          <span className="text-muted">–</span>
+                        )}
+                      </td>
+                      <td className="px-3 py-2.5 text-center whitespace-nowrap">
                         <Badge variant={getThesisImpactVariant(q.thesis_impact)}>
                           {q.thesis_impact}
                         </Badge>
@@ -742,10 +818,101 @@ export function CompanyQuartersTab({
         )}
       </Card>
 
-      {/* Row 3: Selected Quarter Note Viewer / Live Editor */}
+      {/* Row 3: Selected Quarter Documents Catalog + Note Viewer / Live Editor */}
       {activeQuarter && (
-        <Card
-          title={`Kvartalsnotat — ${activeQuarter.period}`}
+        <div className="space-y-4">
+          {/* Quarter Documents Catalog (PDFs, Presentations, Transcripts, Webcasts) */}
+          <Card
+            title={`Kvartalsdokumenter — ${activeQuarter.period}`}
+            subtitle={`Lokale PDF/notatfiler lagret i companies/${company.ticker}/quarters/files/`}
+            action={
+              <Button
+                size="xs"
+                variant="secondary"
+                data-testid="upload-quarter-doc-btn"
+                leftIcon={<Upload className="h-3.5 w-3.5" />}
+                onClick={() => {
+                  setUploadError(null);
+                  setUploadFile(null);
+                  setUploadDocType("report");
+                  setUploadDocLabel("");
+                  setUploadSourceUrl("");
+                  setIsUploadDocOpen(true);
+                }}
+              >
+                Last opp PDF / dokument
+              </Button>
+            }
+            bodyClassName="px-4 py-3"
+          >
+            <div
+              onDragOver={(e) => {
+                e.preventDefault();
+                setIsDraggingFile(true);
+              }}
+              onDragLeave={() => setIsDraggingFile(false)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setIsDraggingFile(false);
+                const dropped = e.dataTransfer.files?.[0];
+                if (dropped) {
+                  void handleUploadQuarterDocument(dropped, "report");
+                }
+              }}
+              className={`rounded-[6px] border transition-colors ${
+                isDraggingFile
+                  ? "border-accent bg-accent-soft/40 p-3"
+                  : "border-transparent"
+              }`}
+            >
+              {activeQuarter.documents && activeQuarter.documents.length > 0 ? (
+                <div className="flex flex-wrap items-center gap-2">
+                  {activeQuarter.documents.map((doc, idx) => {
+                    const href = doc.local_file
+                      ? `/api/companies/${encodeURIComponent(
+                          company.ticker
+                        )}/quarters/files/${encodeURIComponent(doc.local_file)}`
+                      : doc.source_url ?? undefined;
+                    const Icon = doc.type === "webcast" ? Video : FileText;
+                    return href ? (
+                      <a
+                        key={`${doc.type}-${doc.label}-${idx}`}
+                        href={href}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        data-testid={`quarter-doc-link-${idx}`}
+                        className="inline-flex items-center gap-2 h-8 px-3 rounded-[6px] bg-control hover:bg-control-active border border-hairline text-[12px] font-medium text-primary transition-colors"
+                      >
+                        <Icon className="h-3.5 w-3.5 text-accent-text shrink-0" />
+                        <span>{doc.label || getQuarterDocTypeLabel(doc.type)}</span>
+                        <span className="text-[10.5px] text-muted">
+                          {doc.local_file ? "Lokal" : "Ekstern"}
+                        </span>
+                        <ExternalLink className="h-3 w-3 text-muted" />
+                      </a>
+                    ) : (
+                      <span
+                        key={`${doc.type}-${doc.label}-${idx}`}
+                        className="inline-flex items-center gap-2 h-8 px-3 rounded-[6px] bg-control border border-hairline text-[12px] text-secondary"
+                      >
+                        <Icon className="h-3.5 w-3.5 text-muted" />
+                        <span>{doc.label || getQuarterDocTypeLabel(doc.type)}</span>
+                      </span>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-secondary">
+                  <span>
+                    Ingen dokumenter lastet opp for {activeQuarter.period} ennå. Dra og slipp en PDF her eller klikk «Last opp PDF / dokument».
+                  </span>
+                </div>
+              )}
+            </div>
+          </Card>
+
+          <Card
+            title={`Kvartalsnotat — ${activeQuarter.period}`}
           subtitle={`quarters/${activeQuarter.period}.md · Rapportdato ${formatShortDate(activeQuarter.date)}`}
           action={
             <div className="flex items-center gap-2">
@@ -854,7 +1021,137 @@ export function CompanyQuartersTab({
             />
           )}
         </Card>
+        </div>
       )}
+
+      {/* Upload Quarter Document Modal */}
+      <Modal
+        open={isUploadDocOpen}
+        onClose={() => setIsUploadDocOpen(false)}
+        title={`Last opp dokument — ${company.ticker} ${activeQuarter?.period ?? ""}`}
+        subtitle="Støtter .pdf, .md og .txt (maks 25 MB) · Lagres lokalt i quarters/files/"
+        size="md"
+      >
+        {isUploadDocOpen && activeQuarter && (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!uploadFile) {
+                setUploadError("Velg en fil (.pdf, .md eller .txt) først.");
+                return;
+              }
+              void handleUploadQuarterDocument(
+                uploadFile,
+                uploadDocType,
+                uploadDocLabel,
+                uploadSourceUrl
+              );
+            }}
+            className="space-y-4"
+          >
+            <input
+              ref={docFileInputRef}
+              type="file"
+              accept=".pdf,.md,.txt,application/pdf,text/plain,text/markdown"
+              onChange={(e) => {
+                setUploadFile(e.target.files?.[0] ?? null);
+                setUploadError(null);
+              }}
+              className="hidden"
+            />
+
+            <div>
+              <span className="block text-[11.5px] font-medium text-secondary mb-1">
+                Dokumentfil (.pdf / .md / .txt)
+              </span>
+              <button
+                type="button"
+                onClick={() => docFileInputRef.current?.click()}
+                className="w-full h-10 px-3 rounded-[6px] bg-control hover:bg-control-active border border-dashed border-hairline text-[12.5px] text-primary flex items-center justify-center gap-2 cursor-pointer transition-colors"
+              >
+                <Upload className="h-3.5 w-3.5 text-secondary shrink-0" />
+                <span className="truncate">
+                  {uploadFile ? uploadFile.name : "Velg kvartalsrapport, presentasjon eller transcript..."}
+                </span>
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label
+                  htmlFor="doc-type-select"
+                  className="block text-[11.5px] font-medium text-secondary mb-1"
+                >
+                  Dokumenttype
+                </label>
+                <select
+                  id="doc-type-select"
+                  value={uploadDocType}
+                  onChange={(e) => setUploadDocType(e.target.value as QuarterDocumentType)}
+                  className="w-full h-9 px-2.5 rounded-[6px] bg-control border border-hairline text-[13px] text-primary"
+                >
+                  <option value="report">Rapport (PDF)</option>
+                  <option value="presentation">Presentasjon</option>
+                  <option value="transcript">Transcript</option>
+                  <option value="webcast">Webcast</option>
+                </select>
+              </div>
+              <div>
+                <label
+                  htmlFor="doc-label-input"
+                  className="block text-[11.5px] font-medium text-secondary mb-1"
+                >
+                  Etikett (valgfritt)
+                </label>
+                <input
+                  id="doc-label-input"
+                  type="text"
+                  value={uploadDocLabel}
+                  onChange={(e) => setUploadDocLabel(e.target.value)}
+                  placeholder="f.eks. Q3 2026 Rapport (PDF)"
+                  className="w-full h-9 px-2.5 rounded-[6px] bg-control border border-hairline text-[13px] text-primary placeholder:text-muted"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label
+                htmlFor="doc-source-url"
+                className="block text-[11.5px] font-medium text-secondary mb-1"
+              >
+                Kilde-URL (valgfritt)
+              </label>
+              <input
+                id="doc-source-url"
+                type="url"
+                value={uploadSourceUrl}
+                onChange={(e) => setUploadSourceUrl(e.target.value)}
+                placeholder="https://..."
+                className="w-full h-9 px-2.5 rounded-[6px] bg-control border border-hairline text-[13px] text-primary placeholder:text-muted"
+              />
+            </div>
+
+            {uploadError && (
+              <div className="px-3 py-2 rounded-[6px] bg-negative-soft border border-negative/30 text-[12px] text-negative">
+                {uploadError}
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-divider">
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={() => setIsUploadDocOpen(false)}
+              >
+                Avbryt
+              </Button>
+              <Button type="submit" variant="primary" loading={uploadingDoc}>
+                Last opp dokument
+              </Button>
+            </div>
+          </form>
+        )}
+      </Modal>
 
       {/* Add Quarter Modal */}
       <Modal

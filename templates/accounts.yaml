@@ -16,7 +16,7 @@ accounts:
     currency: NOK
     cash: 0
 
-  # Valgfritt: sparekontoer som vises i total formue, men holdes utenfor aksjevekter
+  # Valgfritt: sparekontoer som vises i total formue og TWR, men holdes utenfor aksjevekter
   # - id: bsu
   #   name: BSU
   #   provider: Min Bank
@@ -25,3 +25,9 @@ accounts:
   #   currency: NOK
   #   cash: 0
   #   interest_rate_pct: 6.00
+  #   opening_date: "2026-01-01"
+  #   last_reconciled_date: "2026-01-01"
+  #   rate_history:
+  #     - effective_date: "2026-01-01"
+  #       rate_pct: 6.00
+  #       note: Åpningssats

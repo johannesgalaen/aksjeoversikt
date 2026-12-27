@@ -14,7 +14,7 @@ import {
   type SeriesMarker,
   type Time,
 } from "lightweight-charts";
-import { Search, X } from "lucide-react";
+import { AlertCircle, Loader2, Search, X } from "lucide-react";
 import { useTheme } from "@/contexts/ThemeContext";
 import { usePrivacy } from "@/contexts/PrivacyContext";
 import { formatCurrency, formatPercent } from "@/components/ui/PrivacyValue";
@@ -60,6 +60,16 @@ export interface PriceAreaChartProps {
   headerAction?: React.ReactNode;
   /** Hide top ticker chip bar for compact placements */
   hideTickerBar?: boolean;
+  /** True when market history could not be fetched (shows honest empty panel, never synthetic curve) */
+  isUnavailable?: boolean;
+  /** Optional custom explanation when history is unavailable */
+  unavailableMessage?: string;
+  /** Optional action callback to fix/change ticker when history is unavailable */
+  onFixTicker?: () => void;
+  /** Custom label for the fix-ticker button (defaults to "Endre ticker") */
+  fixTickerLabel?: string;
+  /** Subtle loading indicator while fetching range/ticker history without layout shift */
+  isLoading?: boolean;
   className?: string;
 }
 
@@ -78,6 +88,11 @@ export function PriceAreaChart({
   maskValues = false,
   headerAction,
   hideTickerBar = false,
+  isUnavailable = false,
+  unavailableMessage,
+  onFixTicker,
+  fixTickerLabel = "Endre ticker",
+  isLoading = false,
   className = "",
 }: PriceAreaChartProps) {
   const { theme } = useTheme();
@@ -363,11 +378,16 @@ export function PriceAreaChart({
     }
   }, [visibleData, markers, colors.accent, colors.negative, colors.warning]);
 
-  const displayValue = hovered ? hovered.value : summary?.endValue ?? null;
-  const displayChangeAbs =
-    hovered && summary ? hovered.value - summary.startValue : summary?.changeAbs ?? null;
-  const displayChangePct =
-    hovered && summary && summary.startValue !== 0
+  const showUnavailable = Boolean(isUnavailable) || (!isLoading && visibleData.length < 2);
+  const displayValue = showUnavailable ? null : hovered ? hovered.value : summary?.endValue ?? null;
+  const displayChangeAbs = showUnavailable
+    ? null
+    : hovered && summary
+      ? hovered.value - summary.startValue
+      : summary?.changeAbs ?? null;
+  const displayChangePct = showUnavailable
+    ? null
+    : hovered && summary && summary.startValue !== 0
       ? ((hovered.value - summary.startValue) / Math.abs(summary.startValue)) * 100
       : summary?.changePct ?? null;
 
@@ -435,7 +455,15 @@ export function PriceAreaChart({
           })}
         </div>
 
-        {hideTickerBar && headerAction && <div className="shrink-0">{headerAction}</div>}
+        <div className="flex items-center gap-2 shrink-0">
+          {isLoading && (
+            <span className="inline-flex items-center gap-1.5 text-[11.5px] text-secondary">
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-accent-text" strokeWidth={1.8} />
+              <span>Oppdaterer…</span>
+            </span>
+          )}
+          {hideTickerBar && headerAction && <div>{headerAction}</div>}
+        </div>
       </div>
 
       {/* Inline price + change readout */}
@@ -470,16 +498,41 @@ export function PriceAreaChart({
 
       {/* TradingView Lightweight Charts canvas */}
       <div className="relative w-full" style={{ height }}>
-        <div ref={containerRef} className="w-full h-full" />
-        {visibleData.length === 0 && (
-          <div className="absolute inset-0 flex items-center justify-center text-[12.5px] text-secondary bg-surface/90">
-            Ingen kurshistorikk tilgjengelig for valgt periode.
+        <div
+          ref={containerRef}
+          className={`w-full h-full transition-opacity duration-150 ${
+            showUnavailable ? "opacity-0 pointer-events-none" : "opacity-100"
+          }`}
+        />
+        {showUnavailable && (
+          <div className="absolute inset-0 rounded-[6px] bg-canvas border border-hairline flex flex-col items-center justify-center text-center px-6 gap-2.5">
+            <div className="h-9 w-9 rounded-[6px] bg-control border border-hairline flex items-center justify-center text-secondary">
+              <AlertCircle className="h-4 w-4" strokeWidth={1.7} />
+            </div>
+            <div className="max-w-sm">
+              <p className="text-[13px] font-medium text-primary">
+                Ingen kurshistorikk tilgjengelig for {ticker}
+              </p>
+              <p className="text-[12px] text-secondary mt-1 leading-relaxed">
+                {unavailableMessage ??
+                  "Fant ikke ekte kurshistorikk fra markedsdatakilden for valgt periode. Kontroller at tickeren bruker riktig børs-suffiks."}
+              </p>
+            </div>
+            {onFixTicker && (
+              <button
+                type="button"
+                onClick={onFixTicker}
+                className="mt-0.5 h-8 px-3 rounded-[6px] bg-control hover:bg-control-active border border-hairline text-[12px] font-medium text-primary transition-colors cursor-pointer"
+              >
+                {fixTickerLabel}
+              </button>
+            )}
           </div>
         )}
       </div>
 
       {/* Clean summary footer matching fiscal.ai */}
-      {summary && (
+      {!showUnavailable && summary && (
         <div className="rounded-[6px] bg-canvas border border-hairline px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[12px] tabular-nums-lining">
           <div className="flex items-center gap-2 text-primary font-medium">
             <span>

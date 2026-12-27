@@ -35,9 +35,10 @@ const TRANSACTION_TYPES: Array<{ value: TransactionType; label: string }> = [
   { value: "dividend", label: "Utbytte" },
   { value: "deposit", label: "Innskudd" },
   { value: "withdrawal", label: "Uttak" },
+  { value: "interest", label: "Rente" },
 ];
 
-const CURRENCIES = ["NOK", "USD", "EUR", "SEK", "DKK", "GBP"];
+const CURRENCIES = ["NOK", "USD", "EUR", "SEK", "DKK", "GBP", "CAD", "CHF", "AUD", "JPY"];
 
 function TradeFormInner({
   onClose,
@@ -126,12 +127,12 @@ function TradeFormInner({
   }, [propAccounts, propFxRates, initialCurrency]);
 
   const effectiveAccountId = accountId || defaultAccountId;
-  const isCashType = type === "deposit" || type === "withdrawal";
+  const isCashType = type === "deposit" || type === "withdrawal" || type === "interest";
   const isTradeLoggable = type === "buy" || type === "sell" || type === "opening_balance" || type === "dividend";
 
   const handleTypeChange = (nextType: TransactionType) => {
     setType(nextType);
-    if (nextType === "deposit" || nextType === "withdrawal") {
+    if (nextType === "deposit" || nextType === "withdrawal" || nextType === "interest") {
       if (!lockTicker) setTicker("CASH");
       setShares("1");
       setCurrency("NOK");

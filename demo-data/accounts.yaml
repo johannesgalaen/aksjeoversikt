@@ -1,4 +1,3 @@
-# Demo-kontoer (fiktive tall kun for visning og dokumentasjon)
 accounts:
   - id: nordnet-ask
     name: Nordnet ASK
@@ -7,7 +6,8 @@ accounts:
     category: investment
     currency: NOK
     cash: 28500
-
+    opening_date: null
+    last_reconciled_date: null
   - id: nordnet-af
     name: Nordnet AF
     provider: Nordnet
@@ -15,7 +15,8 @@ accounts:
     category: investment
     currency: NOK
     cash: 14200
-
+    opening_date: null
+    last_reconciled_date: null
   - id: bsu
     name: BSU
     provider: SpareBank 1
@@ -24,7 +25,15 @@ accounts:
     currency: NOK
     cash: 165000
     interest_rate_pct: 6.45
-
+    opening_date: '2025-12-31'
+    last_reconciled_date: '2025-12-31'
+    rate_history:
+      - effective_date: '2025-01-01'
+        rate_pct: 6.6
+        note: Åpningssats BSU 2025
+      - effective_date: '2026-04-01'
+        rate_pct: 6.45
+        note: Rentejustering etter styringsrentekutt
   - id: hoyrente
     name: Høyrentekonto
     provider: Bulder Bank
@@ -33,3 +42,12 @@ accounts:
     currency: NOK
     cash: 92000
     interest_rate_pct: 4.85
+    opening_date: '2025-12-31'
+    last_reconciled_date: '2025-12-31'
+    rate_history:
+      - effective_date: '2025-01-01'
+        rate_pct: 5.05
+        note: Åpningssats høyrente 2025
+      - effective_date: '2026-05-01'
+        rate_pct: 4.85
+        note: Oppdatert innskuddsrente

@@ -13,6 +13,21 @@ export type { QuarterlyBarChartProps, QuarterlyBarDatum } from "./QuarterlyBarCh
 export { AllocationBarChart } from "./AllocationBarChart";
 export type { AllocationBarChartProps, AllocationSlice } from "./AllocationBarChart";
 
+export { PortfolioAllocationDonut } from "./PortfolioAllocationDonut";
+export type {
+  PortfolioAllocationDonutProps,
+  PortfolioDonutItem,
+  DonutCategoryId,
+} from "./PortfolioAllocationDonut";
+
+export { MonthlyDividendChart, DividendSnowballChart } from "./DividendCharts";
+export type {
+  MonthlyDividendDatum,
+  MonthlyDividendChartProps,
+  DividendSnowballPoint,
+  DividendSnowballChartProps,
+} from "./DividendCharts";
+
 export {
   TIME_RANGES,
   TIME_RANGE_LABELS,

@@ -3,6 +3,7 @@ ticker: KOG.OL
 currency: NOK
 active_model: driver
 horizon_years: 4
+is_evaluated: true
 current_price_override: 362.50
 buy_below: 310.00
 sell_above: 430.00

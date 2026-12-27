@@ -75,6 +75,28 @@ export async function initPortfolio(options: InitOptions): Promise<{
     created.push(filename);
   }
 
+  // Ensure data/.gitignore ignores *.pdf so the private data repo stays lean
+  const gitignorePath = path.join(targetDir, '.gitignore');
+  const defaultGitignore = [
+    '# Hold privat data-repo lett: PDF-rapporter lagres lokalt med source_url i metrics.yaml',
+    '*.pdf',
+    '.DS_Store',
+    '',
+  ].join('\n');
+
+  if (!(await exists(gitignorePath))) {
+    await fs.writeFile(gitignorePath, defaultGitignore, 'utf8');
+    created.push('.gitignore');
+  } else {
+    const existingIgnore = await fs.readFile(gitignorePath, 'utf8');
+    const lines = existingIgnore.split(/\r?\n/).map((l) => l.trim());
+    if (!lines.includes('*.pdf')) {
+      const updated = `${existingIgnore.trimEnd()}\n*.pdf\n`;
+      await fs.writeFile(gitignorePath, updated, 'utf8');
+      created.push('.gitignore (*.pdf)');
+    }
+  }
+
   return { created, skipped };
 }
 

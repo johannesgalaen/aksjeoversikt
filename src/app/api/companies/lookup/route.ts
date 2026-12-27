@@ -44,6 +44,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       currency: result.company.currency,
       sector: result.company.sector,
       country: result.company.country,
+      asset_type: result.company.asset_type ?? 'equity',
       website: result.company.website,
       ir_url: result.company.ir_url,
       newsweb_issuer: result.company.newsweb_issuer,

@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { ZodError } from 'zod';
-import { ConflictError, NotFoundError } from './storage';
+import { ConflictError, NotFoundError, ValidationError } from './storage';
 
 export function handleApiError(err: unknown): NextResponse {
   if (err instanceof ZodError) {
@@ -16,6 +16,10 @@ export function handleApiError(err: unknown): NextResponse {
     );
   }
 
+  if (err instanceof ValidationError) {
+    return NextResponse.json({ error: err.message }, { status: 400 });
+  }
+
   if (err instanceof ConflictError) {
     return NextResponse.json({ error: err.message }, { status: 409 });
   }
@@ -29,6 +33,7 @@ export function handleApiError(err: unknown): NextResponse {
       err.message.startsWith('Ugyldig ticker') ||
       err.message.startsWith('Ugyldig kvartalsperiode') ||
       err.message.startsWith('Ugyldig filnavn') ||
+      err.message.startsWith('Ugyldig filtype') ||
       err.message.startsWith('Ulovlig filsti')
     ) {
       return NextResponse.json({ error: err.message }, { status: 400 });

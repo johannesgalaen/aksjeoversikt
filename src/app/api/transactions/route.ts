@@ -1,8 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { handleApiError } from '@/lib/api-helpers';
 import { getDataSourceBadge, resolveDataDir } from '@/lib/data-dir';
-import { newTransactionInputSchema } from '@/lib/schemas';
-import { appendTransaction, readAccounts, readTransactions } from '@/lib/storage';
+import { deleteTransactionsBatchSchema, newTransactionInputSchema } from '@/lib/schemas';
+import {
+  appendTransaction,
+  deleteTransactionsByIds,
+  readAccounts,
+  readTransactions,
+} from '@/lib/storage';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -49,6 +54,17 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     const parsed = newTransactionInputSchema.parse(body);
     const result = await appendTransaction(parsed);
     return NextResponse.json(result, { status: 201 });
+  } catch (err) {
+    return handleApiError(err);
+  }
+}
+
+export async function DELETE(request: NextRequest): Promise<NextResponse> {
+  try {
+    const body: unknown = await request.json();
+    const parsed = deleteTransactionsBatchSchema.parse(body);
+    const result = await deleteTransactionsByIds(parsed.ids);
+    return NextResponse.json(result);
   } catch (err) {
     return handleApiError(err);
   }

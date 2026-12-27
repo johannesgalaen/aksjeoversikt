@@ -6,6 +6,11 @@ date,account_id,ticker,type,shares,price,currency,fx_rate,fee,note
 2025-05-22,nordnet-ask,EQNR.OL,dividend,220,3.85,NOK,1.0000,0,Kvartalsutbytte Q1 (ordinært + ekstraordinært omregnet til NOK)
 2025-08-19,nordnet-af,MSFT,buy,5,442.50,USD,10.8500,79,Sterk Azure-akselerasjon i kvartalsrapporten – økte mot målvekt 30 %
 2025-11-03,nordnet-ask,KOG.OL,sell,40,348.00,NOK,1.0000,49,Trimmet lett etter sterk kursoppgang for å holde vekten under 30 %
+2025-12-31,bsu,CASH,opening_balance,1,137500.00,NOK,1.0000,0,Åpningsbalanse BSU etter årsavstemming 2025
+2025-12-31,hoyrente,CASH,opening_balance,1,77000.00,NOK,1.0000,0,Åpningsbalanse høyrentekonto etter årsavstemming 2025
 2026-01-15,bsu,CASH,deposit,1,27500.00,NOK,1.0000,0,Årlig BSU-innskudd for maksimal rente og skattefradrag
+2026-05-21,nordnet-ask,KOG.OL,dividend,280,9.00,NOK,1.0000,0,Ordinært årsutbytte 2025 (9
 2026-06-10,hoyrente,CASH,deposit,1,15000.00,NOK,1.0000,0,Ekstra overføring til likviditetsbuffer
+2026-06-12,nordnet-af,MSFT,dividend,25,0.71,USD,10.9000,0,Kvartalsutbytte Q2 (netto etter 15 % amerikansk kildeskatt)
+2026-08-26,nordnet-ask,EQNR.OL,dividend,220,3.90,NOK,1.0000,0,Kvartalsutbytte Q2 (ordinært omregnet til NOK)
 2026-09-12,nordnet-ask,EQNR.OL,buy,30,259.40,NOK,1.0000,49,Attraktiv sikkerhetsmargin ved gasspris på normale nivåer

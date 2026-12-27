@@ -2,7 +2,15 @@
 
 import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { BookmarkPlus, Check, ExternalLink, FileText, Newspaper, Search } from "lucide-react";
+import {
+  BookmarkPlus,
+  Check,
+  ExternalLink,
+  FileText,
+  Newspaper,
+  Search,
+  Sparkles,
+} from "lucide-react";
 import { PageContainer } from "@/components/shell";
 import {
   Badge,
@@ -34,6 +42,12 @@ interface NewsApiResponse {
 type MainTab = "feed" | "briefs";
 type FeedFilter = "all" | "portfolio" | "watchlist" | "regulatory" | "insider" | "news";
 
+function extractIsoWeekBadge(brief: BriefDocument): string | null {
+  const match =
+    brief.filename.match(/(\d{4}-W\d{2})/i) ?? brief.slug.match(/(\d{4}-W\d{2})/i);
+  return match ? match[1].toUpperCase() : null;
+}
+
 export function NewsPage() {
   const { dataVersion, bumpDataVersion } = useAppState();
   const toast = useToast();
@@ -45,6 +59,7 @@ export function NewsPage() {
   const [tickerFilter, setTickerFilter] = useState<string>("all");
   const [search, setSearch] = useState("");
   const [selectedBriefSlug, setSelectedBriefSlug] = useState<string | null>(null);
+  const [generatingBrief, setGeneratingBrief] = useState(false);
   const [savingId, setSavingId] = useState<string | null>(null);
   const [savedIds, setSavedIds] = useState<Record<string, boolean>>({});
 
@@ -111,6 +126,53 @@ export function NewsPage() {
     }
     return briefs[0];
   }, [data, selectedBriefSlug]);
+
+  const handleGenerateWeeklyBrief = async () => {
+    setGeneratingBrief(true);
+    try {
+      const res = await fetch("/api/news/generate-brief", {
+        method: "POST",
+      });
+      const body = (await res.json().catch(() => ({}))) as {
+        brief?: BriefDocument;
+        filename?: string;
+        usedAi?: boolean;
+        signalCount?: number;
+        error?: string;
+      };
+
+      if (!res.ok || !body.brief) {
+        toast.error(
+          "Kunne ikke generere AI-brief",
+          body.error ?? "Ukjent feil ved generering av ukentlig brief."
+        );
+        return;
+      }
+
+      const generated = body.brief;
+      setData((prev) => {
+        if (!prev) return prev;
+        const nextBriefs = [
+          generated,
+          ...prev.briefs.filter((b) => b.slug !== generated.slug),
+        ].sort((a, b) => b.frontmatter.date.localeCompare(a.frontmatter.date));
+        return { ...prev, briefs: nextBriefs };
+      });
+      setSelectedBriefSlug(generated.slug);
+      setMainTab("briefs");
+
+      const filename = body.filename ?? generated.filename;
+      const signalSuffix =
+        typeof body.signalCount === "number" ? ` · ${body.signalCount} høysignal-hendelser` : "";
+      const modeSuffix = body.usedAi ? " (Gemini AI)" : " (nøkkelfri)";
+      toast.success("Ukens AI-brief generert", `${filename} lagret${signalSuffix}${modeSuffix}.`);
+      bumpDataVersion();
+    } catch {
+      toast.error("Nettverksfeil", "Kunne ikke generere ukentlig AI-brief.");
+    } finally {
+      setGeneratingBrief(false);
+    }
+  };
 
   const handleSaveToNote = async (item: NewsItem) => {
     setSavingId(item.id);
@@ -189,9 +251,23 @@ export function NewsPage() {
           ]}
         />
 
-        <div className="text-[11.5px] text-muted tabular-nums-lining">
-          Oppdatert {formatShortDate(data.updatedAt)} · Kilde: {data.source}
-          {data.isStale ? " (lokal cache/fallback)" : ""}
+        <div className="flex flex-wrap items-center gap-3">
+          {mainTab === "briefs" && (
+            <Button
+              size="sm"
+              variant="primary"
+              data-testid="generate-weekly-brief-btn"
+              loading={generatingBrief}
+              leftIcon={<Sparkles className="h-3.5 w-3.5" />}
+              onClick={handleGenerateWeeklyBrief}
+            >
+              Generer ukens AI-brief
+            </Button>
+          )}
+          <div className="text-[11.5px] text-muted tabular-nums-lining">
+            Oppdatert {formatShortDate(data.updatedAt)} · Kilde: {data.source}
+            {data.isStale ? " (lokal cache/fallback)" : ""}
+          </div>
         </div>
       </div>
 
@@ -343,12 +419,24 @@ export function NewsPage() {
               <EmptyState
                 icon={<FileText className="h-5 w-5" />}
                 title="Ingen AI-briefer funnet"
-                description="Legg til Markdown-filer i briefs/-mappen for å lese støyfrie oppsummeringer her."
+                description="Generer ukens støyfrie porteføljebrief basert på børsmeldinger, innsidehandler og utbytteendringer."
+                action={
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    loading={generatingBrief}
+                    leftIcon={<Sparkles className="h-3.5 w-3.5" />}
+                    onClick={handleGenerateWeeklyBrief}
+                  >
+                    Generer ukens AI-brief
+                  </Button>
+                }
               />
             ) : (
               <ul className="divide-y divide-divider">
                 {data.briefs.map((brief) => {
                   const isActive = activeBrief?.slug === brief.slug;
+                  const weekBadge = extractIsoWeekBadge(brief);
                   return (
                     <li key={brief.slug}>
                       <button
@@ -359,8 +447,15 @@ export function NewsPage() {
                         }`}
                       >
                         <div className="flex items-center justify-between gap-2 text-[11.5px] text-muted tabular-nums-lining">
-                          <span>{formatShortDate(brief.frontmatter.date)}</span>
-                          <span>{brief.frontmatter.author}</span>
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            {weekBadge && (
+                              <Badge variant="neutral" className="font-mono text-[10.5px]">
+                                {weekBadge}
+                              </Badge>
+                            )}
+                            <span>{formatShortDate(brief.frontmatter.date)}</span>
+                          </div>
+                          <span className="truncate">{brief.frontmatter.author}</span>
                         </div>
                         <div className="text-[13px] font-semibold text-primary mt-1 leading-snug">
                           {brief.frontmatter.title}

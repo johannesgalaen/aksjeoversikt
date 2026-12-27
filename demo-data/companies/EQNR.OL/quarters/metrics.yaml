@@ -54,3 +54,13 @@ quarters:
     kpis:
       production_kboepd: 2132
       realized_oil_usd: 73.1
+    documents:
+      - type: report
+        label: Kvartalsrapport Q3 2026 (Demo PDF)
+        local_file: 2026-Q3-report.pdf
+        source_url: "https://www.equinor.com/investors"
+        downloaded_at: "2026-10-28"
+      - type: webcast
+        label: Resultatpresentasjon & Webcast
+        source_url: "https://www.equinor.com/investors"
+        downloaded_at: "2026-10-28"

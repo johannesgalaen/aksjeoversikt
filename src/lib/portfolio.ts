@@ -1,13 +1,16 @@
+import { computeSavingsAccountMetrics, computeSavingsDailySeries } from './savings';
 import { computeCompanyValuation } from './valuation';
 import type {
   Account,
   AccountHoldingPosition,
   AccountSummary,
+  AssetType,
   ChartTradeMarker,
   CompanyConfig,
   CompanyQuartersFile,
   ExposureSlice,
   FollowUpItem,
+  FxHistoryResult,
   FxRatesResult,
   HistoryRange,
   MarketQuote,
@@ -16,10 +19,13 @@ import type {
   PortfolioPerformanceResult,
   PortfolioSummaryTotals,
   PriceHistoryResult,
+  SavingsAccountMetrics,
+  SavingsPortfolioSummary,
   ThesisDocument,
   Transaction,
   ValuationComputation,
   ValuationConfig,
+  ValuationHistoryEntry,
   WatchlistItem,
 } from './types';
 
@@ -34,6 +40,7 @@ export interface PortfolioComputationInput {
   companies: CompanyConfig[];
   theses: Record<string, ThesisDocument | null>;
   valuations: Record<string, ValuationConfig | null>;
+  valuationHistories?: Record<string, ValuationHistoryEntry[]>;
   quarters: Record<string, CompanyQuartersFile | null>;
   quotes: Record<string, MarketQuote>;
   fxRates: FxRatesResult;
@@ -84,7 +91,12 @@ export function computeTransactionLedgers(
   };
 
   for (const tx of sorted) {
-    if (tx.type === 'deposit' || tx.type === 'withdrawal' || tx.ticker === 'CASH') {
+    if (
+      tx.type === 'deposit' ||
+      tx.type === 'withdrawal' ||
+      tx.type === 'interest' ||
+      tx.ticker === 'CASH'
+    ) {
       continue;
     }
 
@@ -173,6 +185,12 @@ function getFxRate(currency: string, fxRates: FxRatesResult): number {
   return fxRates.rates[code] ?? 1;
 }
 
+function getPrevFxRate(currency: string, fxRates: FxRatesResult): number {
+  const code = currency.toUpperCase();
+  if (code === 'NOK') return 1;
+  return fxRates.previousRates?.[code] ?? fxRates.rates[code] ?? 1;
+}
+
 function buildExposureSlices(buckets: Map<string, number>, totalNok: number): ExposureSlice[] {
   return Array.from(buckets.entries())
     .filter(([, value]) => value > 0)
@@ -194,6 +212,7 @@ export function daysBetweenIso(fromIso: string | null | undefined, referenceDate
 
 export interface ComputedPortfolioState {
   summary: PortfolioSummaryTotals;
+  savingsSummary: SavingsPortfolioSummary;
   accounts: AccountSummary[];
   holdings: PortfolioHolding[];
   watchlist: WatchlistItem[];
@@ -229,13 +248,14 @@ export function computePortfolioState(input: PortfolioComputationInput): Compute
     companyMap.set(comp.ticker.toUpperCase(), comp);
   }
 
-  // Evaluate per-company valuations
+  // Evaluate per-company valuations (respecting #10 `is_evaluated` + history)
   const valuationsByTicker: Record<string, ValuationComputation | null> = {};
   for (const comp of input.companies) {
     const valCfg = input.valuations[comp.ticker];
     const quote = input.quotes[comp.ticker];
+    const hasHistory = (input.valuationHistories?.[comp.ticker]?.length ?? 0) > 0;
     valuationsByTicker[comp.ticker] = valCfg
-      ? computeCompanyValuation(valCfg, quote?.price ?? null)
+      ? computeCompanyValuation(valCfg, quote?.price ?? null, { hasHistory })
       : null;
   }
 
@@ -246,10 +266,14 @@ export function computePortfolioState(input: PortfolioComputationInput): Compute
 
   // First pass: compute raw equity holdings & totals
   let equityValueNok = 0;
+  let stocksValueNok = 0;
+  let indexFundsValueNok = 0;
   let totalCostBasisNok = 0;
   let totalRealizedGainNok = 0;
   let totalDividendsNok = 0;
   let dailyChangeNokTotal = 0;
+  let dailyPriceEffectNokTotal = 0;
+  let dailyFxEffectNokTotal = 0;
   let previousEquityValueNok = 0;
 
   const accountEquityMap = new Map<string, number>();
@@ -258,6 +282,7 @@ export function computePortfolioState(input: PortfolioComputationInput): Compute
   interface PreliminaryHolding {
     ticker: string;
     company: CompanyConfig;
+    assetType: AssetType;
     ledger: TickerLedger;
     quote: MarketQuote | undefined;
     valuation: ValuationComputation | null;
@@ -268,6 +293,8 @@ export function computePortfolioState(input: PortfolioComputationInput): Compute
     marketValueLocal: number;
     marketValueNok: number;
     dailyChangeNok: number;
+    dailyPriceEffectNok: number;
+    dailyFxEffectNok: number;
     positionsByAccount: AccountHoldingPosition[];
   }
 
@@ -292,8 +319,10 @@ export function computePortfolioState(input: PortfolioComputationInput): Compute
       sector: 'Annet',
       country: 'Ukjent',
       status: 'portfolio',
+      asset_type: 'equity',
       tags: [],
     };
+    const assetType: AssetType = company.asset_type ?? 'equity';
 
     const quote = input.quotes[ticker];
     const valCfg = input.valuations[ticker];
@@ -306,6 +335,7 @@ export function computePortfolioState(input: PortfolioComputationInput): Compute
 
     const effectiveCurrency = (company.currency || ledger.currency || 'NOK').toUpperCase();
     const fxRateToNok = getFxRate(effectiveCurrency, input.fxRates);
+    const prevFxToNok = getPrevFxRate(effectiveCurrency, input.fxRates);
     const gavLocal = ledger.shares > 0 ? ledger.costBasisLocal / ledger.shares : 0;
 
     const currentPrice =
@@ -316,14 +346,29 @@ export function computePortfolioState(input: PortfolioComputationInput): Compute
     const marketValueLocal = ledger.shares * currentPrice;
     const marketValueNok = marketValueLocal * fxRateToNok;
 
-    const dailyChangeLocal = quote?.dailyChange ?? 0;
-    const dailyChangeNok = ledger.shares * dailyChangeLocal * fxRateToNok;
-    const prevPrice = quote?.previousClose ?? currentPrice;
-    previousEquityValueNok += ledger.shares * prevPrice * fxRateToNok;
+    // #8: Daily change in NOK includes BOTH price change AND FX change vs NOK!
+    const prevPrice =
+      quote?.previousClose !== undefined && quote.previousClose !== null && quote.previousClose > 0
+        ? quote.previousClose
+        : quote?.dailyChange !== undefined && quote.dailyChange !== null
+          ? currentPrice - quote.dailyChange
+          : currentPrice;
+    const prevValueNok = ledger.shares * prevPrice * prevFxToNok;
+    const dailyChangeNok = marketValueNok - prevValueNok;
+    const dailyPriceEffectNok = ledger.shares * (currentPrice - prevPrice) * prevFxToNok;
+    const dailyFxEffectNok = marketValueNok - ledger.shares * currentPrice * prevFxToNok;
 
+    previousEquityValueNok += prevValueNok;
     equityValueNok += marketValueNok;
+    if (assetType === 'index_fund') {
+      indexFundsValueNok += marketValueNok;
+    } else {
+      stocksValueNok += marketValueNok;
+    }
     totalCostBasisNok += ledger.costBasisNok;
     dailyChangeNokTotal += dailyChangeNok;
+    dailyPriceEffectNokTotal += dailyPriceEffectNok;
+    dailyFxEffectNokTotal += dailyFxEffectNok;
 
     const positionsByAccount: AccountHoldingPosition[] = [];
     for (const [accId, accShares] of ledger.sharesByAccount.entries()) {
@@ -342,6 +387,7 @@ export function computePortfolioState(input: PortfolioComputationInput): Compute
     prelimHoldings.push({
       ticker,
       company,
+      assetType,
       ledger,
       quote,
       valuation,
@@ -352,6 +398,8 @@ export function computePortfolioState(input: PortfolioComputationInput): Compute
       marketValueLocal,
       marketValueNok,
       dailyChangeNok,
+      dailyPriceEffectNok,
+      dailyFxEffectNok,
       positionsByAccount,
     });
   }
@@ -359,6 +407,17 @@ export function computePortfolioState(input: PortfolioComputationInput): Compute
   // Compute account summaries — strictly separating investment vs savings (BSU/Høyrente)
   let investmentCashNok = 0;
   let savingsCashNok = 0;
+  let bsuCashNok = 0;
+  let highYieldSavingsCashNok = 0;
+  let accruedInterestUnreconciledTotalNok = 0;
+  let accruedInterestYtdTotalNok = 0;
+  let paidInterestTotalNok = 0;
+  let annualInterestRunRateTotalNok = 0;
+  let dailyInterestTotalNok = 0;
+  let calculatedSavingsBalanceTotalNok = 0;
+  let balanceMismatchTotalNok = 0;
+  let latestReconciledDate: string | null = null;
+  const savingsMetricsList: Array<{ account: Account; metrics: SavingsAccountMetrics }> = [];
 
   const accounts: AccountSummary[] = input.accounts.map((acc) => {
     const fx = getFxRate(acc.currency, input.fxRates);
@@ -367,9 +426,43 @@ export function computePortfolioState(input: PortfolioComputationInput): Compute
 
     if (acc.category === 'savings') {
       savingsCashNok += cashNok;
-    } else {
-      investmentCashNok += cashNok;
+      if (acc.type.toUpperCase() === 'BSU') {
+        bsuCashNok += cashNok;
+      } else {
+        highYieldSavingsCashNok += cashNok;
+      }
+      const sMetrics = computeSavingsAccountMetrics(
+        acc,
+        input.transactions,
+        input.fxRates,
+        refDate
+      );
+      savingsMetricsList.push({ account: acc, metrics: sMetrics });
+      accruedInterestUnreconciledTotalNok += sMetrics.accruedInterestUnreconciledNok;
+      accruedInterestYtdTotalNok += sMetrics.accruedInterestYtdNok;
+      paidInterestTotalNok += sMetrics.paidInterestTotalNok;
+      annualInterestRunRateTotalNok += sMetrics.annualInterestRunRateNok;
+      dailyInterestTotalNok += sMetrics.dailyInterestNok;
+      calculatedSavingsBalanceTotalNok += sMetrics.calculatedBalanceNok ?? cashNok;
+      balanceMismatchTotalNok += sMetrics.balanceMismatchNok;
+      if (
+        sMetrics.lastReconciledDate &&
+        (!latestReconciledDate || sMetrics.lastReconciledDate > latestReconciledDate)
+      ) {
+        latestReconciledDate = sMetrics.lastReconciledDate;
+      }
+
+      return {
+        ...acc,
+        cashNok: roundTo(cashNok, 2),
+        equityValueNok: roundTo(accEquityNok, 2),
+        totalValueNok: roundTo(cashNok + accEquityNok, 2),
+        holdingsCount: accountHoldingsCount.get(acc.id) ?? 0,
+        savingsMetrics: sMetrics,
+      };
     }
+
+    investmentCashNok += cashNok;
 
     return {
       ...acc,
@@ -377,6 +470,7 @@ export function computePortfolioState(input: PortfolioComputationInput): Compute
       equityValueNok: roundTo(accEquityNok, 2),
       totalValueNok: roundTo(cashNok + accEquityNok, 2),
       holdingsCount: accountHoldingsCount.get(acc.id) ?? 0,
+      savingsMetrics: null,
     };
   });
 
@@ -384,14 +478,29 @@ export function computePortfolioState(input: PortfolioComputationInput): Compute
   const totalWealthWithSavingsNok = totalInvestmentValueNok + savingsCashNok;
 
   // Second pass: finalize holdings with strictly equity-only weights (NEVER includes savings!)
+  // + exact unrealized Price vs FX gain decomposition (#8)
+  let totalUnrealizedPriceGainNok = 0;
+
   const holdings: PortfolioHolding[] = prelimHoldings
     .map((item) => {
       const gavLocal = item.ledger.shares > 0 ? item.ledger.costBasisLocal / item.ledger.shares : 0;
       const gavNok = item.ledger.shares > 0 ? item.ledger.costBasisNok / item.ledger.shares : 0;
       const unrealizedGainLocal = item.marketValueLocal - item.ledger.costBasisLocal;
       const unrealizedGainNok = item.marketValueNok - item.ledger.costBasisNok;
+      const unrealizedPriceGainNok = unrealizedGainLocal * item.fxRateToNok;
+      const unrealizedLocalGainPct =
+        item.ledger.costBasisLocal > 0
+          ? (unrealizedGainLocal / item.ledger.costBasisLocal) * 100
+          : 0;
+      const gavFx =
+        item.ledger.costBasisLocal > 0
+          ? item.ledger.costBasisNok / item.ledger.costBasisLocal
+          : item.fxRateToNok;
+      const unrealizedFxGainPct = gavFx > 0 ? ((item.fxRateToNok - gavFx) / gavFx) * 100 : 0;
       const unrealizedGainPct =
         item.ledger.costBasisNok > 0 ? (unrealizedGainNok / item.ledger.costBasisNok) * 100 : 0;
+
+      totalUnrealizedPriceGainNok += unrealizedPriceGainNok;
 
       // STRICT INVARIANT: weightPct divides by equityValueNok (never savings)
       const weightPct = equityValueNok > 0 ? (item.marketValueNok / equityValueNok) * 100 : 0;
@@ -401,6 +510,10 @@ export function computePortfolioState(input: PortfolioComputationInput): Compute
       const targetWeightPct = item.thesis?.frontmatter.target_weight_pct ?? 0;
       const weightDiffPct = weightPct - targetWeightPct;
 
+      const roundedGainNok = roundTo(unrealizedGainNok, 2);
+      const roundedPriceGainNok = roundTo(unrealizedPriceGainNok, 2);
+      const roundedFxGainNok = roundTo(roundedGainNok - roundedPriceGainNok, 2);
+
       return {
         ticker: item.ticker,
         name: item.company.name,
@@ -409,20 +522,27 @@ export function computePortfolioState(input: PortfolioComputationInput): Compute
         sector: item.company.sector,
         country: item.company.country,
         status: item.company.status,
+        asset_type: item.assetType,
         shares: roundTo(item.ledger.shares, 6),
-        gavLocal: roundTo(gavLocal, 2),
-        gavNok: roundTo(gavNok, 2),
-        currentPrice: item.currentPrice !== null ? roundTo(item.currentPrice, 2) : null,
+        gavLocal: roundTo(gavLocal, 4),
+        gavNok: roundTo(gavNok, 4),
+        currentPrice: item.currentPrice !== null ? roundTo(item.currentPrice, 4) : null,
         fxRateToNok: roundTo(item.fxRateToNok, 4),
         dailyChangeLocal: item.quote?.dailyChange ?? null,
         dailyChangePct: item.quote?.dailyChangePct ?? null,
         dailyChangeNok: roundTo(item.dailyChangeNok, 2),
+        dailyPriceEffectNok: roundTo(item.dailyPriceEffectNok, 2),
+        dailyFxEffectNok: roundTo(item.dailyFxEffectNok, 2),
         marketValueLocal: roundTo(item.marketValueLocal, 2),
         marketValueNok: roundTo(item.marketValueNok, 2),
         costBasisLocal: roundTo(item.ledger.costBasisLocal, 2),
         costBasisNok: roundTo(item.ledger.costBasisNok, 2),
         unrealizedGainLocal: roundTo(unrealizedGainLocal, 2),
-        unrealizedGainNok: roundTo(unrealizedGainNok, 2),
+        unrealizedGainNok: roundedGainNok,
+        unrealizedPriceGainNok: roundedPriceGainNok,
+        unrealizedFxGainNok: roundedFxGainNok,
+        unrealizedLocalGainPct: roundTo(unrealizedLocalGainPct, 2),
+        unrealizedFxGainPct: roundTo(unrealizedFxGainPct, 2),
         unrealizedGainPct: roundTo(unrealizedGainPct, 2),
         realizedGainNok: roundTo(item.ledger.realizedGainNok, 2),
         dividendsNok: roundTo(item.ledger.dividendsNok, 2),
@@ -431,6 +551,7 @@ export function computePortfolioState(input: PortfolioComputationInput): Compute
         targetWeightPct,
         weightDiffPct: roundTo(weightDiffPct, 2),
         conviction: item.thesis?.frontmatter.conviction ?? 'Middels',
+        isEvaluated: item.valuation?.isEvaluated ?? false,
         weightedCagrPct: item.valuation?.weightedCagrPct ?? null,
         marginOfSafetyPct: item.valuation?.marginOfSafetyPct ?? null,
         triggerStatus: item.valuation?.triggerStatus ?? 'in_range',
@@ -446,11 +567,11 @@ export function computePortfolioState(input: PortfolioComputationInput): Compute
     })
     .sort((a, b) => b.marketValueNok - a.marketValueNok);
 
-  const ownedTickerSet = new Set(holdings.map((h) => h.ticker));
+  const ownedTickerSet = new Set(holdings.map((h) => h.ticker.toUpperCase()));
 
-  // Build watchlist (companies marked watchlist OR with 0 shares)
+  // #27: Hard invariant — a company with shares > 0 (in holdings) can NEVER appear in watchlist!
   const watchlist: WatchlistItem[] = input.companies
-    .filter((comp) => comp.status === 'watchlist' || !ownedTickerSet.has(comp.ticker.toUpperCase()))
+    .filter((comp) => !ownedTickerSet.has(comp.ticker.toUpperCase()))
     .map((comp) => {
       const quote = input.quotes[comp.ticker];
       const thesis = input.theses[comp.ticker];
@@ -467,6 +588,7 @@ export function computePortfolioState(input: PortfolioComputationInput): Compute
         currency: comp.currency,
         sector: comp.sector,
         country: comp.country,
+        asset_type: comp.asset_type ?? 'equity',
         currentPrice:
           valuation?.currentPrice !== null && valuation?.currentPrice !== undefined
             ? roundTo(valuation.currentPrice, 2)
@@ -474,6 +596,7 @@ export function computePortfolioState(input: PortfolioComputationInput): Compute
         dailyChangePct: quote?.dailyChangePct ?? null,
         targetWeightPct: thesis?.frontmatter.target_weight_pct ?? 0,
         conviction: thesis?.frontmatter.conviction ?? 'Middels',
+        isEvaluated: valuation?.isEvaluated ?? false,
         weightedCagrPct: valuation?.weightedCagrPct ?? null,
         bearCagrPct: valuation?.bearCagrPct ?? null,
         baseCagrPct: valuation?.baseCagrPct ?? null,
@@ -526,23 +649,64 @@ export function computePortfolioState(input: PortfolioComputationInput): Compute
   const dailyChangePct =
     previousEquityValueNok > 0 ? (dailyChangeNokTotal / previousEquityValueNok) * 100 : 0;
 
+  const roundedTotalUnrealizedNok = roundTo(totalUnrealizedGainNok, 2);
+  const roundedTotalPriceGainNok = roundTo(totalUnrealizedPriceGainNok, 2);
+  const roundedTotalFxGainNok = roundTo(roundedTotalUnrealizedNok - roundedTotalPriceGainNok, 2);
+
   const summary: PortfolioSummaryTotals = {
     totalWealthWithSavingsNok: roundTo(totalWealthWithSavingsNok, 2),
     totalInvestmentValueNok: roundTo(totalInvestmentValueNok, 2),
     equityValueNok: roundTo(equityValueNok, 2),
+    stocksValueNok: roundTo(stocksValueNok, 2),
+    indexFundsValueNok: roundTo(indexFundsValueNok, 2),
     investmentCashNok: roundTo(investmentCashNok, 2),
     savingsCashNok: roundTo(savingsCashNok, 2),
+    bsuCashNok: roundTo(bsuCashNok, 2),
+    highYieldSavingsCashNok: roundTo(highYieldSavingsCashNok, 2),
     totalCostBasisNok: roundTo(totalCostBasisNok, 2),
-    totalUnrealizedGainNok: roundTo(totalUnrealizedGainNok, 2),
+    totalUnrealizedGainNok: roundedTotalUnrealizedNok,
+    totalUnrealizedPriceGainNok: roundedTotalPriceGainNok,
+    totalUnrealizedFxGainNok: roundedTotalFxGainNok,
     totalUnrealizedGainPct: roundTo(totalUnrealizedGainPct, 2),
     totalRealizedGainNok: roundTo(totalRealizedGainNok, 2),
     totalDividendsNok: roundTo(totalDividendsNok, 2),
     totalReturnNok: roundTo(totalReturnNok, 2),
     totalReturnPct: roundTo(totalReturnPct, 2),
     dailyChangeNok: roundTo(dailyChangeNokTotal, 2),
+    dailyPriceEffectNok: roundTo(dailyPriceEffectNokTotal, 2),
+    dailyFxEffectNok: roundTo(dailyFxEffectNokTotal, 2),
     dailyChangePct: roundTo(dailyChangePct, 2),
     positionsCount: holdings.length,
     watchlistCount: watchlist.length,
+  };
+
+  // Combined returns including BSU & savings interest (exposed via savingsSummary; equity summary stays 100% pure!)
+  const totalWithSavingsReturnNok =
+    totalReturnNok + paidInterestTotalNok + accruedInterestUnreconciledTotalNok;
+  const combinedBaseCapitalNok = totalCostBasisNok + Math.max(0, savingsCashNok - paidInterestTotalNok);
+  const totalWithSavingsReturnPct =
+    combinedBaseCapitalNok > 0 ? (totalWithSavingsReturnNok / combinedBaseCapitalNok) * 100 : 0;
+  const totalWithSavingsDailyChangeNok = dailyChangeNokTotal + dailyInterestTotalNok;
+  const previousCombinedWealthNok = previousEquityValueNok + investmentCashNok + savingsCashNok;
+  const totalWithSavingsDailyChangePct =
+    previousCombinedWealthNok > 0
+      ? (totalWithSavingsDailyChangeNok / previousCombinedWealthNok) * 100
+      : 0;
+
+  const savingsSummary: SavingsPortfolioSummary = {
+    totalSavingsBalanceNok: roundTo(savingsCashNok, 2),
+    accruedInterestUnreconciledNok: roundTo(accruedInterestUnreconciledTotalNok, 2),
+    accruedInterestYtdNok: roundTo(accruedInterestYtdTotalNok, 2),
+    paidInterestTotalNok: roundTo(paidInterestTotalNok, 2),
+    annualInterestRunRateNok: roundTo(annualInterestRunRateTotalNok, 2),
+    dailyInterestNok: roundTo(dailyInterestTotalNok, 2),
+    totalWithSavingsReturnNok: roundTo(totalWithSavingsReturnNok, 2),
+    totalWithSavingsReturnPct: roundTo(totalWithSavingsReturnPct, 2),
+    totalWithSavingsDailyChangeNok: roundTo(totalWithSavingsDailyChangeNok, 2),
+    totalWithSavingsDailyChangePct: roundTo(totalWithSavingsDailyChangePct, 2),
+    lastReconciledDate: latestReconciledDate,
+    calculatedBalanceNok: roundTo(calculatedSavingsBalanceTotalNok, 2),
+    balanceMismatchNok: roundTo(balanceMismatchTotalNok, 2),
   };
 
   const followUps = buildFollowUps({
@@ -550,11 +714,13 @@ export function computePortfolioState(input: PortfolioComputationInput): Compute
     theses: input.theses,
     quarters: input.quarters,
     valuationsByTicker,
+    savingsMetricsList,
     referenceDate: refDate,
   });
 
   return {
     summary,
+    savingsSummary,
     accounts,
     holdings,
     watchlist,
@@ -574,11 +740,17 @@ function buildFollowUps(params: {
   theses: Record<string, ThesisDocument | null>;
   quarters: Record<string, CompanyQuartersFile | null>;
   valuationsByTicker: Record<string, ValuationComputation | null>;
+  savingsMetricsList: Array<{ account: Account; metrics: SavingsAccountMetrics }>;
   referenceDate: Date;
 }): FollowUpItem[] {
   const items: FollowUpItem[] = [];
 
   for (const company of params.companies) {
+    // #13: Index funds & ETFs don't require single-stock thesis reviews, valuation triggers, or earnings reviews
+    if (company.asset_type === 'index_fund') {
+      continue;
+    }
+
     const qFile = params.quarters[company.ticker];
     const thesis = params.theses[company.ticker];
     const val = params.valuationsByTicker[company.ticker];
@@ -702,6 +874,29 @@ function buildFollowUps(params: {
     }
   }
 
+  // 5. Savings account health checks
+  for (const { account, metrics } of params.savingsMetricsList) {
+    for (const issue of metrics.healthIssues) {
+      items.push({
+        id: `savings-${account.id}-${issue.type}`,
+        type: 'savings_health',
+        severity: issue.severity,
+        ticker: account.type.toUpperCase(),
+        companyName: account.name,
+        title:
+          issue.type === 'balance_mismatch'
+            ? 'Avvik på sparekonto'
+            : issue.type === 'bsu_yearly_limit'
+              ? 'BSU årsgrense overskredet'
+              : issue.type === 'needs_reconciliation'
+                ? 'Rente bør avstemmes'
+                : 'Sparekonto mangler oppsett',
+        description: issue.message,
+        href: '/accounts',
+      });
+    }
+  }
+
   const severityOrder: Record<FollowUpItem['severity'], number> = {
     high: 0,
     medium: 1,
@@ -711,26 +906,115 @@ function buildFollowUps(params: {
 }
 
 // ============================================================================
-// Portfolio Performance Time Series + Benchmarks (OSEBX.OL & ^GSPC)
+// Portfolio Performance Time Series + Benchmarks (OSEBX.OL & ^GSPC) + TWR (#14)
 // ============================================================================
 
+function findTrackingStartDate(transactions: Transaction[]): string | null {
+  const dates = transactions
+    .filter(
+      (tx) =>
+        tx.type === 'opening_balance' ||
+        tx.type === 'buy' ||
+        tx.type === 'sell' ||
+        tx.type === 'deposit' ||
+        tx.type === 'withdrawal'
+    )
+    .map((tx) => tx.date)
+    .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d))
+    .sort((a, b) => a.localeCompare(b));
+  return dates[0] ?? null;
+}
+
+function getRangeCutoffIso(range: HistoryRange, referenceDate: Date = new Date()): string {
+  const d = new Date(referenceDate.getTime());
+  switch (range) {
+    case '1M':
+      d.setMonth(d.getMonth() - 1);
+      break;
+    case '3M':
+      d.setMonth(d.getMonth() - 3);
+      break;
+    case '6M':
+      d.setMonth(d.getMonth() - 6);
+      break;
+    case 'YTD':
+      d.setMonth(0, 1);
+      break;
+    case '1Y':
+      d.setFullYear(d.getFullYear() - 1);
+      break;
+    case '3Y':
+      d.setFullYear(d.getFullYear() - 3);
+      break;
+    case '5Y':
+      d.setFullYear(d.getFullYear() - 5);
+      break;
+    case 'MAX':
+      return '1990-01-01';
+  }
+  return d.toISOString().slice(0, 10);
+}
+
+function buildFxLookupByDate(
+  fxHistories: Record<string, FxHistoryResult> | undefined
+): Map<string, Map<string, number>> {
+  const result = new Map<string, Map<string, number>>();
+  if (!fxHistories) return result;
+  for (const [currency, hist] of Object.entries(fxHistories)) {
+    const code = currency.toUpperCase();
+    const map = new Map<string, number>();
+    for (const pt of hist.points) {
+      map.set(pt.date, pt.rate);
+    }
+    result.set(code, map);
+  }
+  return result;
+}
+
+/**
+ * Mode: `backtest` — values TODAY's current holdings retroactively over `range`
+ * (using historical prices × historical FX when available) + savings TWR.
+ */
 export function buildPortfolioPerformanceSeries(params: {
   holdings: PortfolioHolding[];
   range: HistoryRange;
   holdingHistories: Record<string, PriceHistoryResult>;
   osebxHistory: PriceHistoryResult | null;
   sp500History: PriceHistoryResult | null;
+  savingsAccounts?: Account[];
+  transactions?: Transaction[];
+  fxRates?: FxRatesResult;
+  fxHistories?: Record<string, FxHistoryResult>;
+  investmentCashNok?: number;
 }): PortfolioPerformanceResult {
-  const { holdings, range, holdingHistories, osebxHistory, sp500History } = params;
+  const {
+    holdings,
+    range,
+    holdingHistories,
+    osebxHistory,
+    sp500History,
+    savingsAccounts = [],
+    transactions = [],
+    fxRates,
+    fxHistories,
+    investmentCashNok = 0,
+  } = params;
+
+  const trackingStartDate = findTrackingStartDate(transactions);
 
   if (holdings.length === 0) {
     return {
+      mode: 'backtest',
+      trackingStartDate,
+      hasSufficientHistory: false,
       range,
       points: [],
       startDate: null,
       endDate: null,
       totalReturnPct: null,
       cagrPct: null,
+      totalPortfolioReturnPct: null,
+      totalPortfolioCagrPct: null,
       osebxReturnPct: null,
       sp500ReturnPct: null,
       isFallback: true,
@@ -748,7 +1032,7 @@ export function buildPortfolioPerformanceSeries(params: {
       anyFallback = true;
       continue;
     }
-    if (hist.source === 'fallback') {
+    if (hist.source === 'fallback' || hist.source === 'unavailable') {
       anyFallback = true;
     }
     const map = new Map<string, number>();
@@ -761,7 +1045,9 @@ export function buildPortfolioPerformanceSeries(params: {
 
   const osebxMap = new Map<string, number>();
   if (osebxHistory) {
-    if (osebxHistory.source === 'fallback') anyFallback = true;
+    if (osebxHistory.source === 'fallback' || osebxHistory.source === 'unavailable') {
+      anyFallback = true;
+    }
     for (const pt of osebxHistory.points) {
       osebxMap.set(pt.date, pt.close);
     }
@@ -769,7 +1055,9 @@ export function buildPortfolioPerformanceSeries(params: {
 
   const sp500Map = new Map<string, number>();
   if (sp500History) {
-    if (sp500History.source === 'fallback') anyFallback = true;
+    if (sp500History.source === 'fallback' || sp500History.source === 'unavailable') {
+      anyFallback = true;
+    }
     for (const pt of sp500History.points) {
       sp500Map.set(pt.date, pt.close);
     }
@@ -778,16 +1066,48 @@ export function buildPortfolioPerformanceSeries(params: {
   const sortedDates = Array.from(dateSet).sort((a, b) => a.localeCompare(b));
   if (sortedDates.length < 2) {
     return {
+      mode: 'backtest',
+      trackingStartDate,
+      hasSufficientHistory: false,
       range,
       points: [],
       startDate: sortedDates[0] ?? null,
       endDate: sortedDates[0] ?? null,
       totalReturnPct: null,
       cagrPct: null,
+      totalPortfolioReturnPct: null,
+      totalPortfolioCagrPct: null,
       osebxReturnPct: null,
       sp500ReturnPct: null,
       isFallback: true,
     };
+  }
+
+  // Daily savings replay (balance + daily accrued interest + external deposit/withdrawal cash flows)
+  const effectiveFx: FxRatesResult = fxRates ?? {
+    base: 'NOK',
+    rates: { NOK: 1 },
+    updatedAt: new Date().toISOString(),
+    source: 'fallback',
+    isStale: false,
+  };
+  const savingsDailyMap = computeSavingsDailySeries({
+    savingsAccounts,
+    transactions,
+    dates: sortedDates,
+    fxRates: effectiveFx,
+  });
+
+  const fxLookupByCur = buildFxLookupByDate(fxHistories);
+  const lastFx = new Map<string, number>();
+  for (const h of holdings) {
+    const cur = h.currency.toUpperCase();
+    if (cur === 'NOK') {
+      lastFx.set('NOK', 1);
+    } else if (!lastFx.has(cur)) {
+      const fxHist = fxHistories?.[cur];
+      lastFx.set(cur, fxHist?.points[0]?.rate ?? h.fxRateToNok);
+    }
   }
 
   // Forward-fill last known price per holding and benchmark
@@ -803,13 +1123,22 @@ export function buildPortfolioPerformanceSeries(params: {
 
   const rawPoints: Array<{
     date: string;
-    valueNok: number;
+    equityValueNok: number;
+    totalPortfolioValueNok: number;
+    externalCashFlowNok: number;
     osebx: number | null;
     sp500: number | null;
   }> = [];
 
   for (const date of sortedDates) {
-    let totalVal = 0;
+    for (const [cur, fxMap] of fxLookupByCur.entries()) {
+      const dayFx = fxMap.get(date);
+      if (dayFx !== undefined && dayFx > 0) {
+        lastFx.set(cur, dayFx);
+      }
+    }
+
+    let equityVal = 0;
     for (const h of holdings) {
       const pMap = priceLookup.get(h.ticker);
       const dayPrice = pMap?.get(date);
@@ -817,8 +1146,13 @@ export function buildPortfolioPerformanceSeries(params: {
         lastPrice.set(h.ticker, dayPrice);
       }
       const price = lastPrice.get(h.ticker) ?? h.currentPrice ?? h.gavLocal;
-      totalVal += h.shares * price * h.fxRateToNok;
+      const fx = h.currency.toUpperCase() === 'NOK' ? 1 : lastFx.get(h.currency.toUpperCase()) ?? h.fxRateToNok;
+      equityVal += h.shares * price * fx;
     }
+
+    const savingsSnap = savingsDailyMap.get(date);
+    const savingsVal = savingsSnap?.totalSavingsValueNok ?? 0;
+    const externalCf = savingsSnap?.externalCashFlowNok ?? 0;
 
     const dayOsebx = osebxMap.get(date);
     if (dayOsebx !== undefined) lastOsebx = dayOsebx;
@@ -828,48 +1162,441 @@ export function buildPortfolioPerformanceSeries(params: {
 
     rawPoints.push({
       date,
-      valueNok: totalVal,
+      equityValueNok: equityVal,
+      totalPortfolioValueNok: equityVal + investmentCashNok + savingsVal,
+      externalCashFlowNok: externalCf,
       osebx: lastOsebx,
       sp500: lastSp500,
     });
   }
 
-  const baseVal = rawPoints[0].valueNok;
+  const baseEquity = rawPoints[0].equityValueNok;
   const baseOsebx = rawPoints.find((p) => p.osebx !== null)?.osebx ?? null;
   const baseSp500 = rawPoints.find((p) => p.sp500 !== null)?.sp500 ?? null;
 
-  const points: PortfolioPerformancePoint[] = rawPoints.map((p) => ({
-    date: p.date,
-    portfolioValueNok: roundTo(p.valueNok, 2),
-    portfolioReturnPct: baseVal > 0 ? roundTo(((p.valueNok - baseVal) / baseVal) * 100, 2) : 0,
-    osebxReturnPct:
-      baseOsebx && p.osebx !== null
-        ? roundTo(((p.osebx - baseOsebx) / baseOsebx) * 100, 2)
-        : null,
-    sp500ReturnPct:
-      baseSp500 && p.sp500 !== null
-        ? roundTo(((p.sp500 - baseSp500) / baseSp500) * 100, 2)
-        : null,
-  }));
+  // Chain-link daily Time-Weighted Return (TWR) for Total Portfolio incl. BSU & Savings:
+  // r_t = ((V_t - CF_t) - V_{t-1}) / V_{t-1}  ==> deposits/withdrawals NEVER create fake return!
+  let twrCumulativeFactor = 1.0;
+  let prevTotalVal = rawPoints[0].totalPortfolioValueNok;
+
+  const points: PortfolioPerformancePoint[] = rawPoints.map((p, idx) => {
+    if (idx > 0 && prevTotalVal > 0) {
+      const adjustedEndVal = p.totalPortfolioValueNok - p.externalCashFlowNok;
+      const dailyRet = (adjustedEndVal - prevTotalVal) / prevTotalVal;
+      if (Number.isFinite(dailyRet) && dailyRet > -0.99) {
+        twrCumulativeFactor *= 1 + dailyRet;
+      }
+      prevTotalVal = p.totalPortfolioValueNok;
+    }
+
+    return {
+      date: p.date,
+      portfolioValueNok: roundTo(p.equityValueNok, 2),
+      portfolioReturnPct:
+        baseEquity > 0 ? roundTo(((p.equityValueNok - baseEquity) / baseEquity) * 100, 2) : 0,
+      totalPortfolioValueNok: roundTo(p.totalPortfolioValueNok, 2),
+      totalPortfolioReturnPct: roundTo((twrCumulativeFactor - 1) * 100, 2),
+      osebxReturnPct:
+        baseOsebx && p.osebx !== null
+          ? roundTo(((p.osebx - baseOsebx) / baseOsebx) * 100, 2)
+          : null,
+      sp500ReturnPct:
+        baseSp500 && p.sp500 !== null
+          ? roundTo(((p.sp500 - baseSp500) / baseSp500) * 100, 2)
+          : null,
+    };
+  });
 
   const first = points[0];
   const last = points[points.length - 1];
   const totalReturnPct = last.portfolioReturnPct;
+  const totalPortfolioReturnPct = last.totalPortfolioReturnPct ?? totalReturnPct;
 
   const msDiff = new Date(last.date).getTime() - new Date(first.date).getTime();
   const years = msDiff / (365.25 * 24 * 60 * 60 * 1000);
   const cagrPct =
-    years >= 0.15 && baseVal > 0 && last.portfolioValueNok > 0
-      ? roundTo((Math.pow(last.portfolioValueNok / baseVal, 1 / years) - 1) * 100, 2)
+    years >= 0.15 && baseEquity > 0 && last.portfolioValueNok > 0
+      ? roundTo((Math.pow(last.portfolioValueNok / baseEquity, 1 / years) - 1) * 100, 2)
       : totalReturnPct;
+  const totalPortfolioCagrPct =
+    years >= 0.15 && twrCumulativeFactor > 0
+      ? roundTo((Math.pow(twrCumulativeFactor, 1 / years) - 1) * 100, 2)
+      : totalPortfolioReturnPct;
 
   return {
+    mode: 'backtest',
+    trackingStartDate,
+    hasSufficientHistory: points.length >= 2,
     range,
     points,
     startDate: first.date,
     endDate: last.date,
     totalReturnPct,
     cagrPct,
+    totalPortfolioReturnPct,
+    totalPortfolioCagrPct,
+    osebxReturnPct: last.osebxReturnPct,
+    sp500ReturnPct: last.sp500ReturnPct,
+    isFallback: anyFallback,
+  };
+}
+
+/**
+ * Mode: `actual_twr` (#14) — Honest Time-Weighted Return starting strictly at the user's
+ * first transaction date (`trackingStartDate`), never plotting prior to `trackingStartDate`.
+ * Replays actual daily share holdings & cash flows valued at daily historical price × daily FX,
+ * ensuring buys, sells, opening balances, deposits, and withdrawals NEVER distort return.
+ */
+export function buildActualPortfolioTwrSeries(params: {
+  holdings: PortfolioHolding[];
+  transactions: Transaction[];
+  range: HistoryRange;
+  holdingHistories: Record<string, PriceHistoryResult>;
+  osebxHistory: PriceHistoryResult | null;
+  sp500History: PriceHistoryResult | null;
+  savingsAccounts?: Account[];
+  fxRates?: FxRatesResult;
+  fxHistories?: Record<string, FxHistoryResult>;
+  investmentCashNok?: number;
+  referenceDate?: Date;
+}): PortfolioPerformanceResult {
+  const {
+    holdings,
+    transactions,
+    range,
+    holdingHistories,
+    osebxHistory,
+    sp500History,
+    savingsAccounts = [],
+    fxRates,
+    fxHistories,
+    investmentCashNok = 0,
+    referenceDate = new Date(),
+  } = params;
+
+  const trackingStartDate = findTrackingStartDate(transactions);
+  const emptyResult = (isFallback: boolean): PortfolioPerformanceResult => ({
+    mode: 'actual_twr',
+    trackingStartDate,
+    hasSufficientHistory: false,
+    range,
+    points: [],
+    startDate: trackingStartDate,
+    endDate: null,
+    totalReturnPct: null,
+    cagrPct: null,
+    totalPortfolioReturnPct: null,
+    totalPortfolioCagrPct: null,
+    osebxReturnPct: null,
+    sp500ReturnPct: null,
+    isFallback,
+  });
+
+  if (!trackingStartDate || transactions.length === 0) {
+    return emptyResult(false);
+  }
+
+  const rangeCutoff = getRangeCutoffIso(range, referenceDate);
+  const effectiveStart = trackingStartDate > rangeCutoff ? trackingStartDate : rangeCutoff;
+  const todayIso = referenceDate.toISOString().slice(0, 10);
+
+  // Collect all trading dates strictly >= effectiveStart and <= todayIso
+  const dateSet = new Set<string>();
+  const priceLookup = new Map<string, Map<string, number>>();
+  const tickerCurrency = new Map<string, string>();
+  const tickerFallbackPrice = new Map<string, number>();
+
+  for (const h of holdings) {
+    tickerCurrency.set(h.ticker.toUpperCase(), h.currency.toUpperCase());
+    if (h.currentPrice && h.currentPrice > 0) {
+      tickerFallbackPrice.set(h.ticker.toUpperCase(), h.currentPrice);
+    }
+  }
+  for (const tx of transactions) {
+    if (tx.ticker === 'CASH') continue;
+    const t = tx.ticker.toUpperCase();
+    if (!tickerCurrency.has(t)) tickerCurrency.set(t, tx.currency.toUpperCase());
+    if (tx.price > 0) tickerFallbackPrice.set(t, tx.price);
+    if (tx.date >= effectiveStart && tx.date <= todayIso) {
+      dateSet.add(tx.date);
+    }
+  }
+
+  let anyFallback = false;
+  for (const [ticker, hist] of Object.entries(holdingHistories)) {
+    const upper = ticker.toUpperCase();
+    if (hist.source === 'fallback' || hist.source === 'unavailable') {
+      anyFallback = true;
+    }
+    const map = new Map<string, number>();
+    for (const pt of hist.points) {
+      map.set(pt.date, pt.close);
+      if (pt.date >= effectiveStart && pt.date <= todayIso) {
+        dateSet.add(pt.date);
+      }
+    }
+    priceLookup.set(upper, map);
+  }
+
+  const osebxMap = new Map<string, number>();
+  if (osebxHistory) {
+    if (osebxHistory.source === 'fallback' || osebxHistory.source === 'unavailable') {
+      anyFallback = true;
+    }
+    for (const pt of osebxHistory.points) {
+      osebxMap.set(pt.date, pt.close);
+      if (pt.date >= effectiveStart && pt.date <= todayIso) {
+        dateSet.add(pt.date);
+      }
+    }
+  }
+
+  const sp500Map = new Map<string, number>();
+  if (sp500History) {
+    if (sp500History.source === 'fallback' || sp500History.source === 'unavailable') {
+      anyFallback = true;
+    }
+    for (const pt of sp500History.points) {
+      sp500Map.set(pt.date, pt.close);
+      if (pt.date >= effectiveStart && pt.date <= todayIso) {
+        dateSet.add(pt.date);
+      }
+    }
+  }
+
+  const sortedDates = Array.from(dateSet)
+    .filter((d) => d >= effectiveStart && d <= todayIso)
+    .sort((a, b) => a.localeCompare(b));
+
+  if (sortedDates.length < 2) {
+    return emptyResult(anyFallback);
+  }
+
+  const effectiveFx: FxRatesResult = fxRates ?? {
+    base: 'NOK',
+    rates: { NOK: 1 },
+    updatedAt: referenceDate.toISOString(),
+    source: 'fallback',
+    isStale: false,
+  };
+  const fxLookupByCur = buildFxLookupByDate(fxHistories);
+
+  // Seed last-known FX & price on or before sortedDates[0]
+  const firstDate = sortedDates[0];
+  const lastFx = new Map<string, number>([['NOK', 1]]);
+  for (const cur of new Set(tickerCurrency.values())) {
+    if (cur === 'NOK') continue;
+    const fxHist = fxHistories?.[cur];
+    const prior = fxHist?.points.filter((p) => p.date <= firstDate);
+    const seed =
+      prior && prior.length > 0
+        ? prior[prior.length - 1].rate
+        : fxHist?.points[0]?.rate ?? effectiveFx.rates[cur] ?? 1;
+    lastFx.set(cur, seed);
+  }
+
+  const lastPrice = new Map<string, number>();
+  for (const [ticker, pMap] of priceLookup.entries()) {
+    let seed: number | undefined;
+    for (const [d, p] of pMap.entries()) {
+      if (d <= firstDate) seed = p;
+    }
+    if (seed !== undefined) {
+      lastPrice.set(ticker, seed);
+    }
+  }
+
+  let lastOsebx: number | null = null;
+  if (osebxHistory) {
+    for (const pt of osebxHistory.points) {
+      if (pt.date <= firstDate) lastOsebx = pt.close;
+    }
+  }
+  let lastSp500: number | null = null;
+  if (sp500History) {
+    for (const pt of sp500History.points) {
+      if (pt.date <= firstDate) lastSp500 = pt.close;
+    }
+  }
+
+  // Savings replay strictly across sortedDates
+  const savingsDailyMap = computeSavingsDailySeries({
+    savingsAccounts,
+    transactions,
+    dates: sortedDates,
+    fxRates: effectiveFx,
+  });
+
+  // Sort equity transactions chronologically
+  const equityTxs = [...transactions]
+    .filter(
+      (tx) =>
+        tx.ticker !== 'CASH' &&
+        (tx.type === 'opening_balance' || tx.type === 'buy' || tx.type === 'sell')
+    )
+    .sort((a, b) => a.date.localeCompare(b.date));
+
+  const sharesByTicker = new Map<string, number>();
+  let txPtr = 0;
+
+  // Apply all transactions STRICTLY BEFORE firstDate to initialize starting shares
+  while (txPtr < equityTxs.length && equityTxs[txPtr].date < firstDate) {
+    const tx = equityTxs[txPtr];
+    const t = tx.ticker.toUpperCase();
+    const prev = sharesByTicker.get(t) ?? 0;
+    if (tx.type === 'opening_balance' || tx.type === 'buy') {
+      sharesByTicker.set(t, prev + tx.shares);
+      if (!lastPrice.has(t) && tx.price > 0) lastPrice.set(t, tx.price);
+    } else if (tx.type === 'sell') {
+      sharesByTicker.set(t, Math.max(0, prev - tx.shares));
+    }
+    txPtr += 1;
+  }
+
+  let equityTwrFactor = 1.0;
+  let totalTwrFactor = 1.0;
+  let prevEquityVal = 0;
+  let prevTotalVal = 0;
+  let baseOsebx: number | null = null;
+  let baseSp500: number | null = null;
+
+  const points: PortfolioPerformancePoint[] = [];
+
+  for (let idx = 0; idx < sortedDates.length; idx += 1) {
+    const date = sortedDates[idx];
+
+    // Advance FX rates
+    for (const [cur, fxMap] of fxLookupByCur.entries()) {
+      const dayFx = fxMap.get(date);
+      if (dayFx !== undefined && dayFx > 0) {
+        lastFx.set(cur, dayFx);
+      }
+    }
+
+    // Advance stock & benchmark prices
+    for (const [ticker, pMap] of priceLookup.entries()) {
+      const dayPrice = pMap.get(date);
+      if (dayPrice !== undefined && dayPrice > 0) {
+        lastPrice.set(ticker, dayPrice);
+      }
+    }
+    const dayOsebx = osebxMap.get(date);
+    if (dayOsebx !== undefined) lastOsebx = dayOsebx;
+    const daySp500 = sp500Map.get(date);
+    if (daySp500 !== undefined) lastSp500 = daySp500;
+
+    // Apply equity transactions occurring on or before `date` and record external cash flows
+    let equityExternalFlowNok = 0;
+    while (txPtr < equityTxs.length && equityTxs[txPtr].date <= date) {
+      const tx = equityTxs[txPtr];
+      const t = tx.ticker.toUpperCase();
+      const cur = tickerCurrency.get(t) ?? tx.currency.toUpperCase();
+      const dayPrice = lastPrice.get(t) ?? tx.price;
+      const dayFx = cur === 'NOK' ? 1 : lastFx.get(cur) ?? (tx.fx_rate > 0 ? tx.fx_rate : 1);
+      const marketFlowNok = tx.shares * dayPrice * dayFx;
+
+      const prevShares = sharesByTicker.get(t) ?? 0;
+      if (tx.type === 'opening_balance' || tx.type === 'buy') {
+        sharesByTicker.set(t, prevShares + tx.shares);
+        if (!lastPrice.has(t) && tx.price > 0) lastPrice.set(t, tx.price);
+        if (idx > 0) {
+          equityExternalFlowNok += marketFlowNok;
+        }
+      } else if (tx.type === 'sell') {
+        sharesByTicker.set(t, Math.max(0, prevShares - tx.shares));
+        if (idx > 0) {
+          equityExternalFlowNok -= marketFlowNok;
+        }
+      }
+      txPtr += 1;
+    }
+
+    // Value all currently held shares at today's price × today's FX
+    let equityVal = 0;
+    for (const [ticker, shares] of sharesByTicker.entries()) {
+      if (shares <= 1e-8) continue;
+      const cur = tickerCurrency.get(ticker) ?? 'NOK';
+      const price = lastPrice.get(ticker) ?? tickerFallbackPrice.get(ticker) ?? 0;
+      const fx = cur === 'NOK' ? 1 : lastFx.get(cur) ?? effectiveFx.rates[cur] ?? 1;
+      equityVal += shares * price * fx;
+    }
+
+    const savingsSnap = savingsDailyMap.get(date);
+    const savingsVal = savingsSnap?.totalSavingsValueNok ?? 0;
+    const savingsExternalFlowNok = savingsSnap?.externalCashFlowNok ?? 0;
+    const totalVal = equityVal + investmentCashNok + savingsVal;
+
+    if (idx === 0) {
+      prevEquityVal = equityVal;
+      prevTotalVal = totalVal;
+      baseOsebx = lastOsebx;
+      baseSp500 = lastSp500;
+    } else {
+      if (prevEquityVal > 0) {
+        const adjEndEquity = equityVal - equityExternalFlowNok;
+        const eqRet = (adjEndEquity - prevEquityVal) / prevEquityVal;
+        if (Number.isFinite(eqRet) && eqRet > -0.99) {
+          equityTwrFactor *= 1 + eqRet;
+        }
+      }
+      if (prevTotalVal > 0) {
+        const adjEndTotal = totalVal - (equityExternalFlowNok + savingsExternalFlowNok);
+        const totRet = (adjEndTotal - prevTotalVal) / prevTotalVal;
+        if (Number.isFinite(totRet) && totRet > -0.99) {
+          totalTwrFactor *= 1 + totRet;
+        }
+      }
+      if (baseOsebx === null && lastOsebx !== null) baseOsebx = lastOsebx;
+      if (baseSp500 === null && lastSp500 !== null) baseSp500 = lastSp500;
+      prevEquityVal = equityVal;
+      prevTotalVal = totalVal;
+    }
+
+    points.push({
+      date,
+      portfolioValueNok: roundTo(equityVal, 2),
+      portfolioReturnPct: roundTo((equityTwrFactor - 1) * 100, 2),
+      totalPortfolioValueNok: roundTo(totalVal, 2),
+      totalPortfolioReturnPct: roundTo((totalTwrFactor - 1) * 100, 2),
+      osebxReturnPct:
+        baseOsebx && lastOsebx !== null
+          ? roundTo(((lastOsebx - baseOsebx) / baseOsebx) * 100, 2)
+          : null,
+      sp500ReturnPct:
+        baseSp500 && lastSp500 !== null
+          ? roundTo(((lastSp500 - baseSp500) / baseSp500) * 100, 2)
+          : null,
+    });
+  }
+
+  const first = points[0];
+  const last = points[points.length - 1];
+  const totalReturnPct = last.portfolioReturnPct;
+  const totalPortfolioReturnPct = last.totalPortfolioReturnPct ?? totalReturnPct;
+
+  const msDiff = new Date(last.date).getTime() - new Date(first.date).getTime();
+  const years = msDiff / (365.25 * 24 * 60 * 60 * 1000);
+  const cagrPct =
+    years >= 0.15 && equityTwrFactor > 0
+      ? roundTo((Math.pow(equityTwrFactor, 1 / years) - 1) * 100, 2)
+      : totalReturnPct;
+  const totalPortfolioCagrPct =
+    years >= 0.15 && totalTwrFactor > 0
+      ? roundTo((Math.pow(totalTwrFactor, 1 / years) - 1) * 100, 2)
+      : totalPortfolioReturnPct;
+
+  return {
+    mode: 'actual_twr',
+    trackingStartDate,
+    hasSufficientHistory: points.length >= 2,
+    range,
+    points,
+    startDate: first.date,
+    endDate: last.date,
+    totalReturnPct,
+    cagrPct,
+    totalPortfolioReturnPct,
+    totalPortfolioCagrPct,
     osebxReturnPct: last.osebxReturnPct,
     sp500ReturnPct: last.sp500ReturnPct,
     isFallback: anyFallback,

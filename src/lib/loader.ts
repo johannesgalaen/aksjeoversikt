@@ -1,27 +1,50 @@
+import path from 'node:path';
 import { getDataSourceBadge, resolveDataDir } from './data-dir';
-import { getFxRatesToNok, getPriceHistory, getQuotes } from './market-data';
-import { buildPortfolioPerformanceSeries, computePortfolioState, daysBetweenIso } from './portfolio';
+import { buildDividendChangeFollowUps, computeDividendsPortfolio } from './dividends';
+import {
+  getDividendMarketHistory,
+  getFxHistory,
+  getFxRatesToNok,
+  getPriceHistory,
+  getQuotes,
+} from './market-data';
+import {
+  buildActualPortfolioTwrSeries,
+  buildPortfolioPerformanceSeries,
+  computePortfolioState,
+  daysBetweenIso,
+} from './portfolio';
 import {
   readAccounts,
   readAllCompanies,
+  readDividendsConfig,
   readQuartersMetrics,
   readThesis,
   readTransactions,
   readValuation,
+  readValuationHistory,
+  syncAutomaticSavingsInterest,
 } from './storage';
 import type {
+  CompanyDividendsConfig,
   CompanyOverviewItem,
   CompanyQuartersFile,
   DataDirInfo,
   DataSourceBadge,
+  DividendMarketHistory,
+  DividendSnowballParams,
+  DividendsResponse,
+  FxHistoryResult,
   GlobalDecisionLogEntry,
   HistoryRange,
+  PerformanceSeriesMode,
   PortfolioResponse,
   PriceHistoryResult,
   ThesesResponse,
   ThesisDocument,
   ThesisOverviewItem,
   ValuationConfig,
+  ValuationHistoryEntry,
 } from './types';
 
 export interface LoadedUniverse {
@@ -33,7 +56,9 @@ export interface LoadedUniverse {
   transactions: Awaited<ReturnType<typeof readTransactions>>;
   theses: Record<string, ThesisDocument | null>;
   valuations: Record<string, ValuationConfig | null>;
+  valuationHistories: Record<string, ValuationHistoryEntry[]>;
   quarters: Record<string, CompanyQuartersFile | null>;
+  dividendsConfigs: Record<string, CompanyDividendsConfig | null>;
   quotes: Awaited<ReturnType<typeof getQuotes>>;
   fxRates: Awaited<ReturnType<typeof getFxRatesToNok>>;
 }
@@ -44,27 +69,54 @@ export async function loadPortfolioUniverse(dir?: string): Promise<LoadedUnivers
     : resolveDataDir();
   const dataSource = getDataSourceBadge(dataDir);
 
+  // #25: Auto-book completed savings interest payouts — NEVER mutate demo-data (even via DATA_DIR=./demo-data)!
+  const defaultDemoDir = path.resolve(process.cwd(), 'demo-data');
+  const isDemoPath =
+    dataDir.isDemo ||
+    dataDir.source === 'demo' ||
+    path.resolve(dataDir.dir) === defaultDemoDir;
+  if (!isDemoPath) {
+    await syncAutomaticSavingsInterest(dataDir.dir).catch(() => undefined);
+  }
+
   const [accounts, transactions, companies] = await Promise.all([
     readAccounts(dataDir.dir),
     readTransactions(dataDir.dir),
     readAllCompanies(dataDir.dir),
   ]);
 
-  const [thesesArr, valuationsArr, quartersArr] = await Promise.all([
-    Promise.all(companies.map(async (c) => [c.ticker, await readThesis(c.ticker, dataDir.dir)] as const)),
-    Promise.all(
-      companies.map(async (c) => [c.ticker, await readValuation(c.ticker, dataDir.dir)] as const)
-    ),
-    Promise.all(
-      companies.map(
-        async (c) => [c.ticker, await readQuartersMetrics(c.ticker, dataDir.dir)] as const
-      )
-    ),
-  ]);
+  const [thesesArr, valuationsArr, valHistoriesArr, quartersArr, dividendsArr] =
+    await Promise.all([
+      Promise.all(
+        companies.map(async (c) => [c.ticker, await readThesis(c.ticker, dataDir.dir)] as const)
+      ),
+      Promise.all(
+        companies.map(
+          async (c) => [c.ticker, await readValuation(c.ticker, dataDir.dir)] as const
+        )
+      ),
+      Promise.all(
+        companies.map(
+          async (c) => [c.ticker, await readValuationHistory(c.ticker, dataDir.dir)] as const
+        )
+      ),
+      Promise.all(
+        companies.map(
+          async (c) => [c.ticker, await readQuartersMetrics(c.ticker, dataDir.dir)] as const
+        )
+      ),
+      Promise.all(
+        companies.map(
+          async (c) => [c.ticker, await readDividendsConfig(c.ticker, dataDir.dir)] as const
+        )
+      ),
+    ]);
 
   const theses = Object.fromEntries(thesesArr);
   const valuations = Object.fromEntries(valuationsArr);
+  const valuationHistories = Object.fromEntries(valHistoriesArr);
   const quarters = Object.fromEntries(quartersArr);
+  const dividendsConfigs = Object.fromEntries(dividendsArr);
 
   const fallbackMap: Record<string, { price: number | null; currency: string }> = {};
   const currencies: string[] = [];
@@ -99,63 +151,190 @@ export async function loadPortfolioUniverse(dir?: string): Promise<LoadedUnivers
     companies,
     theses,
     valuations,
+    valuationHistories,
     quarters,
     quotes,
     fxRates,
   });
+
+  // #27: Hard Watchlist/Portfolio invariant across EVERY API endpoint (incl. /api/dividends, /api/companies, /api/theses)
+  const ownedTickers = new Set(
+    portfolioState.holdings.filter((h) => h.shares > 0).map((h) => h.ticker.toUpperCase())
+  );
+  const normalizedCompanies = companies.map((c) =>
+    ownedTickers.has(c.ticker.toUpperCase()) && c.status !== 'portfolio'
+      ? { ...c, status: 'portfolio' as const }
+      : c
+  );
 
   return {
     dataDir,
     dataSource,
     portfolioState,
-    companies,
+    companies: normalizedCompanies,
     accounts,
     transactions,
     theses,
     valuations,
+    valuationHistories,
     quarters,
+    dividendsConfigs,
     quotes,
     fxRates,
   };
 }
 
+export async function loadDividendsResponse(
+  snowballOptions?: Partial<DividendSnowballParams>,
+  dir?: string
+): Promise<DividendsResponse> {
+  const universe = await loadPortfolioUniverse(dir);
+
+  const marketEntries = await Promise.all(
+    universe.companies.map(async (c) => {
+      const hist = await getDividendMarketHistory(c.ticker, c.currency);
+      return [c.ticker, hist] as const;
+    })
+  );
+  const marketHistories: Record<string, DividendMarketHistory | null> =
+    Object.fromEntries(marketEntries);
+
+  return computeDividendsPortfolio({
+    dataSource: universe.dataSource,
+    companies: universe.companies,
+    holdings: universe.portfolioState.holdings,
+    transactions: universe.transactions,
+    accounts: universe.accounts,
+    valuations: universe.valuations,
+    quarters: universe.quarters,
+    dividendsConfigs: universe.dividendsConfigs,
+    marketHistories,
+    quotes: universe.quotes,
+    fxRates: universe.fxRates,
+    snowballOptions,
+  });
+}
+
 export async function loadPortfolioResponse(
   range: HistoryRange = '1Y',
-  dir?: string
+  dir?: string,
+  mode: PerformanceSeriesMode = 'actual_twr'
 ): Promise<PortfolioResponse> {
   const universe = await loadPortfolioUniverse(dir);
   const { portfolioState } = universe;
 
-  const historyTasks = portfolioState.holdings.map(async (h) => {
-    const hist = await getPriceHistory(h.ticker, range, h.currentPrice, h.currency);
-    return [h.ticker, hist] as const;
+  // Gather all tickers held currently or historically in transactions
+  const allEquityTickers = Array.from(
+    new Set([
+      ...portfolioState.holdings.map((h) => h.ticker.toUpperCase()),
+      ...universe.transactions
+        .filter((tx) => tx.ticker !== 'CASH')
+        .map((tx) => tx.ticker.toUpperCase()),
+    ])
+  );
+
+  const historyTasks = allEquityTickers.map(async (ticker) => {
+    const h = portfolioState.holdings.find((item) => item.ticker.toUpperCase() === ticker);
+    const comp = universe.companies.find((c) => c.ticker.toUpperCase() === ticker);
+    const hist = await getPriceHistory(
+      ticker,
+      range,
+      h?.currentPrice ?? null,
+      h?.currency ?? comp?.currency ?? 'NOK'
+    );
+    return [ticker, hist] as const;
   });
 
-  const [holdingHistEntries, osebxHistory, sp500History] = await Promise.all([
-    Promise.all(historyTasks),
-    getPriceHistory('OSEBX.OL', range, 1480, 'NOK'),
-    getPriceHistory('^GSPC', range, 5950, 'USD'),
-  ]);
+  const nonNokCurrencies = Array.from(
+    new Set([
+      ...portfolioState.holdings.map((h) => h.currency.toUpperCase()),
+      ...universe.transactions.map((tx) => tx.currency.toUpperCase()),
+    ])
+  ).filter((c) => c && c !== 'NOK');
+
+  const fxHistoryTasks = nonNokCurrencies.map(async (cur) => {
+    const fxHist = await getFxHistory(cur, range);
+    return [cur, fxHist] as const;
+  });
+
+  const dividendHistoryTasks = universe.companies.map(async (c) => {
+    const hist = await getDividendMarketHistory(c.ticker, c.currency);
+    return [c.ticker, hist] as const;
+  });
+
+  const [holdingHistEntries, osebxHistory, sp500History, divHistEntries, fxHistEntries] =
+    await Promise.all([
+      Promise.all(historyTasks),
+      getPriceHistory('OSEBX.OL', range, 1480, 'NOK'),
+      getPriceHistory('^GSPC', range, 5950, 'USD'),
+      Promise.all(dividendHistoryTasks),
+      Promise.all(fxHistoryTasks),
+    ]);
 
   const holdingHistories: Record<string, PriceHistoryResult> =
     Object.fromEntries(holdingHistEntries);
+  const dividendMarketHistories: Record<string, DividendMarketHistory | null> =
+    Object.fromEntries(divHistEntries);
+  const fxHistories: Record<string, FxHistoryResult> = Object.fromEntries(fxHistEntries);
 
-  const performanceSeries = buildPortfolioPerformanceSeries({
+  const savingsAccounts = universe.accounts.filter((a) => a.category === 'savings');
+
+  const performanceSeries =
+    mode === 'backtest'
+      ? buildPortfolioPerformanceSeries({
+          holdings: portfolioState.holdings,
+          range,
+          holdingHistories,
+          osebxHistory,
+          sp500History,
+          savingsAccounts,
+          transactions: universe.transactions,
+          fxRates: universe.fxRates,
+          fxHistories,
+          investmentCashNok: portfolioState.summary.investmentCashNok,
+        })
+      : buildActualPortfolioTwrSeries({
+          holdings: portfolioState.holdings,
+          transactions: universe.transactions,
+          range,
+          holdingHistories,
+          osebxHistory,
+          sp500History,
+          savingsAccounts,
+          fxRates: universe.fxRates,
+          fxHistories,
+          investmentCashNok: portfolioState.summary.investmentCashNok,
+        });
+
+  // Enrich followUps with recent dividend changes (increases, cuts, extraordinary)
+  const divPortfolio = computeDividendsPortfolio({
+    dataSource: universe.dataSource,
+    companies: universe.companies,
     holdings: portfolioState.holdings,
-    range,
-    holdingHistories,
-    osebxHistory,
-    sp500History,
+    transactions: universe.transactions,
+    accounts: universe.accounts,
+    valuations: universe.valuations,
+    quarters: universe.quarters,
+    dividendsConfigs: universe.dividendsConfigs,
+    marketHistories: dividendMarketHistories,
+    quotes: universe.quotes,
+    fxRates: universe.fxRates,
   });
+  const dividendFollowUps = buildDividendChangeFollowUps(divPortfolio.recentChanges);
+  const severityOrder = { high: 0, medium: 1, low: 2 } as const;
+  const combinedFollowUps = [...portfolioState.followUps, ...dividendFollowUps].sort(
+    (a, b) => severityOrder[a.severity] - severityOrder[b.severity]
+  );
 
   return {
     dataSource: universe.dataSource,
     summary: portfolioState.summary,
+    savingsSummary: portfolioState.savingsSummary,
     accounts: portfolioState.accounts,
     holdings: portfolioState.holdings,
     watchlist: portfolioState.watchlist,
     exposures: portfolioState.exposures,
-    followUps: portfolioState.followUps,
+    followUps: combinedFollowUps,
     performanceSeries,
     fxRates: universe.fxRates,
   };
@@ -187,6 +366,11 @@ export async function loadCompaniesOverview(
         ? 1
         : universe.fxRates.rates[company.currency.toUpperCase()] ?? 1;
     const holding = holdingsByTicker.get(company.ticker.toUpperCase()) ?? null;
+    // #27: Hard invariant — any held company (shares > 0) ALWAYS reports status: 'portfolio'
+    const effectiveCompany =
+      holding !== null && holding.shares > 0 && company.status !== 'portfolio'
+        ? { ...company, status: 'portfolio' as const }
+        : company;
     const thesis = universe.theses[company.ticker];
     const valComp = universe.portfolioState.valuationsByTicker[company.ticker];
     const qFile = universe.quarters[company.ticker];
@@ -195,7 +379,7 @@ export async function loadCompaniesOverview(
     const unreviewedCount = entries.filter((q) => !q.reviewed).length;
 
     return {
-      company,
+      company: effectiveCompany,
       quote,
       fxRateToNok,
       holding,
@@ -209,6 +393,7 @@ export async function loadCompaniesOverview(
       valuation: {
         activeModel: valComp?.activeModel ?? 'driver',
         horizonYears: valComp?.horizonYears ?? 4,
+        isEvaluated: valComp?.isEvaluated ?? false,
         weightedCagrPct: valComp?.weightedCagrPct ?? null,
         bearCagrPct: valComp?.bearCagrPct ?? null,
         baseCagrPct: valComp?.baseCagrPct ?? null,
@@ -248,6 +433,8 @@ export async function loadThesesOverview(dir?: string): Promise<ThesesResponse> 
     const thesis = universe.theses[company.ticker];
     const holding = holdingsByTicker.get(company.ticker.toUpperCase()) ?? null;
     const valComp = universe.portfolioState.valuationsByTicker[company.ticker];
+    const effectiveStatus =
+      holding !== null && holding.shares > 0 ? ('portfolio' as const) : company.status;
 
     const actualWeightPct = holding?.weightPct ?? 0;
     const targetWeightPct = thesis?.frontmatter.target_weight_pct ?? 0;
@@ -260,7 +447,7 @@ export async function loadThesesOverview(dir?: string): Promise<ThesesResponse> 
       sector: company.sector,
       country: company.country,
       currency: company.currency,
-      status: company.status,
+      status: effectiveStatus,
       conviction: thesis?.frontmatter.conviction ?? 'Middels',
       actualWeightPct,
       targetWeightPct,

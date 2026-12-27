@@ -1,0 +1,17 @@
+# Valgfri utbyttekonfigurasjon og manuelle overstyringer
+ticker: ""
+currency: NOK
+withholding_tax_pct: null # null = automatisk land-standard (NO/UK 0 %, US/SE/CA 15 %, DK 27 %)
+frequency: null # null = automatisk utledet fra utbyttehistorikk (annual | semi_annual | quarterly | monthly | irregular)
+frequency_source: auto # auto | manual
+annual_ordinary_dps_override: null
+next_ex_date_override: null
+next_pay_date_override: null
+next_dps_override: null
+events_override: []
+  # Eksempel:
+  # - ex_date: "2027-02-17"
+  #   pay_date: "2027-02-28"
+  #   amount_per_share: 3.90
+  #   is_extraordinary: false
+  #   note: Ordinært kvartalsutbytte

@@ -1,0 +1,37 @@
+# Utbytteoppsett og overstyringer for KOG.OL
+ticker: KOG.OL
+currency: NOK
+withholding_tax_pct: 0
+frequency: annual
+annual_ordinary_dps_override: 9.00
+next_ex_date_override: "2027-05-08"
+next_pay_date_override: "2027-05-21"
+next_dps_override: 9.00
+events_override:
+  - ex_date: "2023-05-12"
+    pay_date: "2023-05-25"
+    amount_per_share: 6.00
+    is_extraordinary: false
+  - ex_date: "2024-05-08"
+    pay_date: "2024-05-22"
+    amount_per_share: 7.00
+    is_extraordinary: false
+  - ex_date: "2025-05-08"
+    pay_date: "2025-05-21"
+    amount_per_share: 8.00
+    is_extraordinary: false
+  - ex_date: "2026-05-08"
+    pay_date: "2026-05-21"
+    amount_per_share: 9.00
+    is_extraordinary: false
+    note: Ordinært årsutbytte økt (+12,5 %)
+  - ex_date: "2026-05-08"
+    pay_date: "2026-05-21"
+    amount_per_share: 5.00
+    is_extraordinary: true
+    note: Ekstraordinært tilleggsutbytte 2026
+  - ex_date: "2027-05-08"
+    pay_date: "2027-05-21"
+    amount_per_share: 9.00
+    is_extraordinary: false
+    note: Estimert ordinært årsutbytte 2027
