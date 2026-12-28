@@ -35,14 +35,14 @@ function subscribePrivacy(onStoreChange: () => void): () => void {
 
 function getPrivacySnapshot(): boolean {
   try {
-    return window.localStorage.getItem(PRIVACY_STORAGE_KEY) === "true";
+    return window.sessionStorage.getItem(PRIVACY_STORAGE_KEY) !== "false";
   } catch {
-    return false;
+    return true;
   }
 }
 
 function getPrivacyServerSnapshot(): boolean {
-  return false;
+  return true;
 }
 
 export function PrivacyProvider({ children }: { children: React.ReactNode }) {
@@ -54,7 +54,7 @@ export function PrivacyProvider({ children }: { children: React.ReactNode }) {
 
   const setPrivacyMode = useCallback((enabled: boolean) => {
     try {
-      window.localStorage.setItem(PRIVACY_STORAGE_KEY, String(enabled));
+      window.sessionStorage.setItem(PRIVACY_STORAGE_KEY, String(enabled));
     } catch {
       // Ignore storage errors
     }

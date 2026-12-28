@@ -116,6 +116,58 @@ function getInitialStructured(thesis: ThesisDocument, ticker: string, name: stri
   };
 }
 
+const THESIS_DRAFT_PREFIX = "aksjeoversikt-thesis-draft:";
+const AUTOSAVE_DELAY_MS = 1500;
+
+interface ThesisDraft {
+  baseContent: string;
+  showRawMarkdown: boolean;
+  status: CompanyStatus;
+  coreThesis: string;
+  killCriteria: string[];
+  decisionLogRaw: string[];
+  organicBody: string;
+  rawContentDraft: string;
+  savedAt: number;
+}
+
+function readThesisDraft(ticker: string): ThesisDraft | null {
+  try {
+    const raw = window.localStorage.getItem(`${THESIS_DRAFT_PREFIX}${ticker}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<ThesisDraft>;
+    if (
+      typeof parsed.baseContent !== "string" ||
+      typeof parsed.organicBody !== "string" ||
+      typeof parsed.coreThesis !== "string"
+    ) {
+      return null;
+    }
+    return parsed as ThesisDraft;
+  } catch {
+    return null;
+  }
+}
+
+function writeThesisDraft(ticker: string, draft: ThesisDraft): void {
+  try {
+    window.localStorage.setItem(
+      `${THESIS_DRAFT_PREFIX}${ticker}`,
+      JSON.stringify(draft)
+    );
+  } catch {
+    // Ignore storage quota / access errors
+  }
+}
+
+function clearThesisDraft(ticker: string): void {
+  try {
+    window.localStorage.removeItem(`${THESIS_DRAFT_PREFIX}${ticker}`);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 export function CompanyThesisTab({
   data,
   onThesisUpdated,
@@ -224,6 +276,74 @@ export function CompanyThesisTab({
   useEffect(() => {
     isDirtyRef.current = isDirty;
   }, [isDirty]);
+
+  // Restore unsaved localStorage draft on mount if present
+  const restoredDraftTickerRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (restoredDraftTickerRef.current === company.ticker) return;
+    restoredDraftTickerRef.current = company.ticker;
+    const draft = readThesisDraft(company.ticker);
+    if (!draft) return;
+    const hasDiff = draft.showRawMarkdown
+      ? draft.rawContentDraft !== thesis.content ||
+        draft.status !== thesis.frontmatter.status
+      : draft.status !== thesis.frontmatter.status ||
+        draft.coreThesis !== initParts.coreThesis ||
+        draft.organicBody !== initParts.organicBodyMarkdown ||
+        JSON.stringify(draft.killCriteria) !== JSON.stringify(initParts.killCriteria) ||
+        JSON.stringify(draft.decisionLogRaw) !== JSON.stringify(initParts.decisionLog);
+
+    if (!hasDiff) {
+      clearThesisDraft(company.ticker);
+      return;
+    }
+
+    const timer = window.setTimeout(() => {
+      setStatus(draft.status);
+      setCoreThesis(draft.coreThesis);
+      setKillCriteria(
+        Array.isArray(draft.killCriteria) ? draft.killCriteria : initParts.killCriteria
+      );
+      setDecisionLogRaw(
+        Array.isArray(draft.decisionLogRaw) ? draft.decisionLogRaw : initParts.decisionLog
+      );
+      setOrganicBody(draft.organicBody);
+      setRawContentDraft(draft.rawContentDraft ?? thesis.content);
+      setShowRawMarkdown(Boolean(draft.showRawMarkdown));
+      toast.info(
+        "Utkast gjenopprettet",
+        `Ulagrede endringer for ${company.ticker} ble hentet tilbake.`
+      );
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [company.ticker, initParts, thesis.content, thesis.frontmatter.status, toast]);
+
+  // Keep localStorage draft synced whenever there are unsaved edits
+  useEffect(() => {
+    if (!isDirty) return;
+    writeThesisDraft(company.ticker, {
+      baseContent: thesis.content,
+      showRawMarkdown,
+      status,
+      coreThesis,
+      killCriteria,
+      decisionLogRaw,
+      organicBody,
+      rawContentDraft,
+      savedAt: Date.now(),
+    });
+  }, [
+    isDirty,
+    company.ticker,
+    thesis.content,
+    showRawMarkdown,
+    status,
+    coreThesis,
+    killCriteria,
+    decisionLogRaw,
+    organicBody,
+    rawContentDraft,
+  ]);
 
   const syncStateFromThesis = useCallback(
     (doc: ThesisDocument) => {
@@ -385,77 +505,215 @@ export function CompanyThesisTab({
     );
   };
 
-  const executeSave = async () => {
-    setSaving(true);
-    try {
-      const frontmatterPayload = {
+  const buildSavePayload = useCallback(() => {
+    const frontmatterPayload = {
+      status,
+      last_updated: new Date().toISOString().slice(0, 10),
+    };
+
+    return showRawMarkdown
+      ? {
+          frontmatter: frontmatterPayload,
+          content: rawContentDraft,
+        }
+      : {
+          frontmatter: frontmatterPayload,
+          titleHeading: initParts.titleHeading,
+          coreThesis: coreThesis.trim(),
+          killCriteria: killCriteria.map((k) => k.trim()).filter(Boolean),
+          decisionLog: decisionLogRaw,
+          organicBodyMarkdown: organicBody,
+        };
+  }, [
+    status,
+    showRawMarkdown,
+    rawContentDraft,
+    initParts.titleHeading,
+    coreThesis,
+    killCriteria,
+    decisionLogRaw,
+    organicBody,
+  ]);
+
+  const latestSavePayloadRef = useRef(buildSavePayload());
+  useEffect(() => {
+    latestSavePayloadRef.current = buildSavePayload();
+  }, [buildSavePayload]);
+
+  const latestStateRef = useRef({
+    status,
+    coreThesis,
+    killCriteria,
+    decisionLogRaw,
+    organicBody,
+    rawContentDraft,
+    showRawMarkdown,
+  });
+  useEffect(() => {
+    latestStateRef.current = {
+      status,
+      coreThesis,
+      killCriteria,
+      decisionLogRaw,
+      organicBody,
+      rawContentDraft,
+      showRawMarkdown,
+    };
+  }, [
+    status,
+    coreThesis,
+    killCriteria,
+    decisionLogRaw,
+    organicBody,
+    rawContentDraft,
+    showRawMarkdown,
+  ]);
+
+  const executeSave = useCallback(
+    async (options?: { silent?: boolean }) => {
+      const silent = Boolean(options?.silent);
+      setSaving(true);
+      const sentSnapshot = JSON.stringify({
         status,
-        last_updated: new Date().toISOString().slice(0, 10),
-      };
+        coreThesis,
+        killCriteria,
+        decisionLogRaw,
+        organicBody,
+        rawContentDraft,
+        showRawMarkdown,
+      });
 
-      const bodyPayload = showRawMarkdown
-        ? {
-            frontmatter: frontmatterPayload,
-            content: rawContentDraft,
+      try {
+        const bodyPayload = buildSavePayload();
+
+        const res = await fetch(
+          `/api/companies/${encodeURIComponent(company.ticker)}/thesis`,
+          {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(bodyPayload),
           }
-        : {
-            frontmatter: frontmatterPayload,
-            titleHeading: initParts.titleHeading,
-            coreThesis: coreThesis.trim(),
-            killCriteria: killCriteria.map((k) => k.trim()).filter(Boolean),
-            decisionLog: decisionLogRaw,
-            organicBodyMarkdown: organicBody,
-          };
+        );
 
-      const res = await fetch(
-        `/api/companies/${encodeURIComponent(company.ticker)}/thesis`,
-        {
+        const body = (await res.json().catch(() => ({}))) as {
+          thesis?: ThesisDocument;
+          backupMirror?: { mirrored?: boolean; path?: string; error?: string };
+          error?: string;
+        };
+
+        if (!res.ok || !body.thesis) {
+          toast.error(
+            silent ? "Kunne ikke autolagre tese" : "Kunne ikke lagre tese",
+            body.error ?? (silent ? "Utkastet er bevart lokalt i nettleseren." : undefined)
+          );
+          return;
+        }
+
+        // Refresh known meta hash so our own save doesn't trigger live reload banner
+        const metaRes = await fetch(
+          `/api/companies/${encodeURIComponent(company.ticker)}/thesis/meta`
+        ).catch(() => null);
+        if (metaRes?.ok) {
+          const meta = (await metaRes.json()) as ThesisMetaInfo;
+          knownHashRef.current = meta.hash;
+        }
+
+        prevThesisContentRef.current = body.thesis.content;
+        onThesisUpdated(body.thesis);
+
+        const currentSnapshot = JSON.stringify({
+          status: latestStateRef.current.status,
+          coreThesis: latestStateRef.current.coreThesis,
+          killCriteria: latestStateRef.current.killCriteria,
+          decisionLogRaw: latestStateRef.current.decisionLogRaw,
+          organicBody: latestStateRef.current.organicBody,
+          rawContentDraft: latestStateRef.current.rawContentDraft,
+          showRawMarkdown: latestStateRef.current.showRawMarkdown,
+        });
+
+        if (currentSnapshot === sentSnapshot) {
+          clearThesisDraft(company.ticker);
+          if (!silent) {
+            syncStateFromThesis(body.thesis);
+          }
+        }
+
+        if (!silent) {
+          setShowIncompleteWarning(false);
+          if (body.backupMirror?.mirrored === true) {
+            toast.success(
+              "Tese lagret og speilet til Google Disk",
+              `${company.ticker}/thesis.md er oppdatert.`
+            );
+          } else {
+            toast.success("Tese lagret", `${company.ticker}/thesis.md er oppdatert.`);
+          }
+          bumpDataVersion();
+        }
+      } catch {
+        toast.error(
+          silent ? "Nettverksfeil ved autolagring" : "Nettverksfeil",
+          silent
+            ? "Utkastet er fortsatt bevart lokalt i nettleseren."
+            : "Kunne ikke lagre endringer til thesis.md."
+        );
+      } finally {
+        setSaving(false);
+      }
+    },
+    [
+      buildSavePayload,
+      bumpDataVersion,
+      company.ticker,
+      coreThesis,
+      decisionLogRaw,
+      killCriteria,
+      onThesisUpdated,
+      organicBody,
+      rawContentDraft,
+      showRawMarkdown,
+      status,
+      syncStateFromThesis,
+      toast,
+    ]
+  );
+
+  // Debounced autosave to disk so edits are never lost when leaving without clicking Save
+  useEffect(() => {
+    if (!isDirty || saving) return;
+    const timer = window.setTimeout(() => {
+      void executeSave({ silent: true });
+    }, AUTOSAVE_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [isDirty, saving, executeSave]);
+
+  // Warn on tab close/reload if unsaved edits haven't finished flushing, and flush on unmount
+  useEffect(() => {
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (isDirtyRef.current) {
+        e.preventDefault();
+      }
+    };
+    window.addEventListener("beforeunload", handleBeforeUnload);
+    const ticker = company.ticker;
+    return () => {
+      window.removeEventListener("beforeunload", handleBeforeUnload);
+      if (isDirtyRef.current) {
+        void fetch(`/api/companies/${encodeURIComponent(ticker)}/thesis`, {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(bodyPayload),
-        }
-      );
-
-      const body = (await res.json().catch(() => ({}))) as {
-        thesis?: ThesisDocument;
-        backupMirror?: { mirrored?: boolean; path?: string; error?: string };
-        error?: string;
-      };
-
-      if (!res.ok || !body.thesis) {
-        toast.error("Kunne ikke lagre tese", body.error);
-        return;
+          body: JSON.stringify(latestSavePayloadRef.current),
+          keepalive: true,
+        })
+          .then((res) => {
+            if (res.ok) clearThesisDraft(ticker);
+          })
+          .catch(() => {
+            // Draft remains safely in localStorage for recovery on next open
+          });
       }
-
-      // Refresh known meta hash so our own save doesn't trigger live reload banner
-      const metaRes = await fetch(
-        `/api/companies/${encodeURIComponent(company.ticker)}/thesis/meta`
-      ).catch(() => null);
-      if (metaRes?.ok) {
-        const meta = (await metaRes.json()) as ThesisMetaInfo;
-        knownHashRef.current = meta.hash;
-      }
-
-      prevThesisContentRef.current = body.thesis.content;
-      onThesisUpdated(body.thesis);
-      syncStateFromThesis(body.thesis);
-      setShowIncompleteWarning(false);
-
-      if (body.backupMirror?.mirrored === true) {
-        toast.success(
-          "Tese lagret og speilet til Google Disk",
-          `${company.ticker}/thesis.md er oppdatert.`
-        );
-      } else {
-        toast.success("Tese lagret", `${company.ticker}/thesis.md er oppdatert.`);
-      }
-      bumpDataVersion();
-    } catch {
-      toast.error("Nettverksfeil", "Kunne ikke lagre endringer til thesis.md.");
-    } finally {
-      setSaving(false);
-    }
-  };
+    };
+  }, [company.ticker]);
 
   const handleSave = () => {
     if (!isIndexFund && questionStatus.answeredCount < questionStatus.totalCount) {
